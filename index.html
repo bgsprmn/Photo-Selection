@@ -1,0 +1,2244 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CLIENT PHOTO SELECTION — FG BGSFOTO</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@200;300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Helvetica', 'Arial', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            gold: {
+              DEFAULT: '#C6A87C',
+              light: '#D6BA91',
+              dark: '#A88A5E',
+            },
+            obsidian: '#08080A',
+            charcoal: '#111115',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    body {
+      background-color: #08080A;
+      color: #F5F5F7;
+      font-family: 'Inter', Helvetica, Arial, sans-serif;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0A0A0D;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #27272A;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #C6A87C;
+    }
+    .fade-in {
+      animation: fadeIn 0.25s ease-out forwards;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-[#08080A] text-[#F5F5F7] antialiased selection:bg-[#C6A87C] selection:text-black">
+
+  <!-- Root Application Mount -->
+  <div id="app"></div>
+
+  <!-- Global Toast Container -->
+  <div id="toast-container" class="fixed bottom-6 right-6 z-50 max-w-md pointer-events-none"></div>
+
+  <!-- Global Confirmation Modal Container -->
+  <div id="modal-container"></div>
+
+  <script>
+    // =========================================================================
+    // 1. MULTI-PHOTOGRAPHER AUTH & STORAGE INITIALIZATION (FRESH / 0 ACCOUNTS & 0 PROJECTS)
+    // =========================================================================
+    const STORAGE_KEY = 'fg_bgsfoto_html_proofing_fresh_v4';
+    const SETTINGS_KEY = 'fg_bgsfoto_studio_settings_v4';
+    const PHOTOGRAPHERS_KEY = 'fg_bgsfoto_registered_photographers_v4';
+    const CURRENT_USER_KEY = 'fg_bgsfoto_current_photographer_v4';
+
+    function loadProjects() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        return saved ? JSON.parse(saved) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function loadStudioSettings() {
+      try {
+        const saved = localStorage.getItem(SETTINGS_KEY);
+        return saved ? JSON.parse(saved) : { googleDriveApiKey: '' };
+      } catch (e) {
+        return { googleDriveApiKey: '' };
+      }
+    }
+
+    function loadRegisteredPhotographers() {
+      try {
+        const saved = localStorage.getItem(PHOTOGRAPHERS_KEY);
+        return saved ? JSON.parse(saved) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function loadCurrentPhotographer() {
+      try {
+        const saved = localStorage.getItem(CURRENT_USER_KEY);
+        if (!saved) return null;
+        const parsed = JSON.parse(saved);
+        const allUsers = loadRegisteredPhotographers();
+        return allUsers.find(u => u.id === parsed.id) || null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    const initialUser = loadCurrentPhotographer();
+    const initialPhotographers = loadRegisteredPhotographers();
+
+    let state = {
+      view: 'landing', // 'landing' | 'login' | 'access' | 'admin' | 'gallery' | 'review' | 'submitted'
+      authMode: 'signin', // Bisa langsung berpindah antara 'signin' dan 'signup' kapan saja
+      photographers: initialPhotographers,
+      currentUser: initialUser,
+      isAdminAuthenticated: Boolean(initialUser),
+      adminTab: 'overview', // 'overview' | 'create' | 'manage' | 'selections' | 'drive_config'
+      projects: loadProjects(),
+      studioSettings: loadStudioSettings(),
+      activeProjectId: null,
+      unlockedProjects: {},
+      searchQuery: '',
+      filterMode: 'ALL', // 'ALL' | 'SELECTED' | 'NOT_SELECTED'
+      lightboxIndex: null,
+      isSyncingDrive: false,
+    };
+
+    function saveAllStorage() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.projects));
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.studioSettings));
+        localStorage.setItem(PHOTOGRAPHERS_KEY, JSON.stringify(state.photographers));
+        if (state.currentUser) {
+          localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(state.currentUser));
+        } else {
+          localStorage.removeItem(CURRENT_USER_KEY);
+        }
+      } catch (e) {
+        console.warn('LocalStorage persistence warning:', e);
+      }
+    }
+
+    function setState(updater) {
+      const next = typeof updater === 'function' ? updater(state) : updater;
+      state = { ...state, ...next };
+      saveAllStorage();
+      render();
+    }
+
+    function getMyProjects() {
+      if (!state.currentUser) return [];
+      return state.projects.filter(
+        p => !p.ownerId || p.ownerId === state.currentUser.id
+      );
+    }
+
+    function getActiveProject() {
+      const pool = state.view === 'admin' ? getMyProjects() : state.projects;
+      if (!pool.length) return null;
+      return pool.find(p => p.id === state.activeProjectId) || pool[0];
+    }
+
+    function getCurrentApiKey() {
+      if (state.currentUser && state.currentUser.googleDriveApiKey) {
+        return state.currentUser.googleDriveApiKey;
+      }
+      return state.studioSettings.googleDriveApiKey || '';
+    }
+
+    // =========================================================================
+    // 2. HELPERS: ESCAPE, TOAST, MODAL & GOOGLE DRIVE API READER
+    // =========================================================================
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        error: 'bg-red-950/95 border-red-500/50 text-red-100',
+        warning: 'bg-amber-950/95 border-amber-500/50 text-amber-100',
+        success: 'bg-emerald-950/95 border-emerald-500/50 text-emerald-100',
+        info: 'bg-[#16161B]/95 border-[#C6A87C]/50 text-white'
+      };
+      const iconName = (type === 'error' || type === 'warning') ? 'alert-circle' : 'check-circle-2';
+      container.innerHTML = `
+        <div class="pointer-events-auto flex items-center gap-3 px-5 py-3.5 rounded-xl border backdrop-blur-xl shadow-2xl fade-in ${colors[type] || colors.info}">
+          <i data-lucide="${iconName}" class="w-5 h-5 text-[#C6A87C] shrink-0"></i>
+          <p class="text-sm font-medium leading-snug">${escapeHtml(message)}</p>
+        </div>
+      `;
+      lucide.createIcons();
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => {
+        container.innerHTML = '';
+      }, 4000);
+    }
+
+    function openConfirmModal({ title, message, confirmText, onConfirm }) {
+      const modalContainer = document.getElementById('modal-container');
+      modalContainer.innerHTML = `
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 fade-in">
+          <div class="w-full max-w-md bg-[#121215] border border-[#C6A87C]/30 rounded-2xl p-6 sm:p-8 shadow-2xl">
+            <div class="w-12 h-12 rounded-full bg-[#C6A87C]/10 border border-[#C6A87C]/30 flex items-center justify-center mb-5">
+              <i data-lucide="sparkles" class="w-6 h-6 text-[#C6A87C]"></i>
+            </div>
+            <h3 class="text-xl font-light tracking-wide text-white mb-2">${escapeHtml(title)}</h3>
+            <p class="text-sm text-zinc-400 leading-relaxed mb-6">${escapeHtml(message)}</p>
+            <div class="flex flex-col sm:flex-row gap-3 justify-end">
+              <button id="modal-cancel-btn" class="px-5 py-2.5 rounded-lg border border-zinc-700 text-zinc-300 hover:bg-zinc-800 text-sm font-medium transition">
+                Cancel
+              </button>
+              <button id="modal-confirm-btn" class="px-6 py-2.5 rounded-lg bg-[#C6A87C] hover:bg-[#D6BA91] text-black text-sm font-semibold tracking-wide transition">
+                ${escapeHtml(confirmText || 'Confirm')}
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      lucide.createIcons();
+      document.getElementById('modal-cancel-btn').onclick = () => {
+        modalContainer.innerHTML = '';
+      };
+      document.getElementById('modal-confirm-btn').onclick = () => {
+        modalContainer.innerHTML = '';
+        onConfirm();
+      };
+    }
+
+    function extractDriveFolderId(urlOrId) {
+      const cleaned = (urlOrId || '').trim();
+      const folderMatch = cleaned.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+      if (folderMatch) return folderMatch[1];
+      const idParamMatch = cleaned.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+      if (idParamMatch) return idParamMatch[1];
+      if (/^[a-zA-Z0-9_-]{15,}$/.test(cleaned)) return cleaned;
+      return null;
+    }
+
+    function extractDriveFileId(urlOrId) {
+      const cleaned = (urlOrId || '').trim();
+      const fileMatch = cleaned.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+      if (fileMatch) return fileMatch[1];
+      const openMatch = cleaned.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+      if (openMatch) return openMatch[1];
+      const lh3Match = cleaned.match(/googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/);
+      if (lh3Match) return lh3Match[1];
+      if (/^[a-zA-Z0-9_-]{20,}$/.test(cleaned) && !cleaned.includes('folders')) return cleaned;
+      return null;
+    }
+
+    function parseManualDrivePhotoLinks(rawText, existingPhotos = []) {
+      const lines = (rawText || '')
+        .split(/[\n,\s]+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      const seenIds = new Set(existingPhotos.map(p => p.driveFileId));
+      const newPhotos = [];
+
+      lines.forEach((line) => {
+        const fileId = extractDriveFileId(line);
+        if (fileId && !seenIds.has(fileId)) {
+          seenIds.add(fileId);
+          const seq = existingPhotos.length + newPhotos.length + 1;
+          newPhotos.push({
+            id: `drv-${fileId}`,
+            number: String(seq).padStart(3, '0'),
+            filename: `BGS_PHOTO_${String(seq).padStart(3, '0')}.JPG`,
+            driveFileId: fileId,
+            url: `https://drive.google.com/thumbnail?id=${fileId}&sz=w1200`,
+            fallbackUrl: `https://lh3.googleusercontent.com/d/${fileId}=w1200`,
+            webViewLink: `https://drive.google.com/file/d/${fileId}/view`,
+            hidden: false,
+            selected: false
+          });
+        }
+      });
+
+      return newPhotos;
+    }
+
+    async function fetchPhotosFromGoogleDrive(folderId, apiKey) {
+      const query = encodeURIComponent(
+        `'${folderId}' in parents and (mimeType='image/jpeg' or mimeType='image/png' or mimeType='image/webp') and trashed=false`
+      );
+      const fields = encodeURIComponent('files(id,name,mimeType,thumbnailLink,webViewLink)');
+      const endpoint = `https://www.googleapis.com/drive/v3/files?q=${query}&fields=${fields}&orderBy=name&pageSize=1000&key=${encodeURIComponent(apiKey)}`;
+
+      const res = await fetch(endpoint);
+      const data = await res.json();
+
+      if (!res.ok) {
+        const msg = (data && data.error && data.error.message) ? data.error.message : 'Gagal membaca folder Google Drive.';
+        throw new Error(msg);
+      }
+
+      const files = (data.files || []).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      return files.map((file, idx) => {
+        const highResThumb = file.thumbnailLink
+          ? file.thumbnailLink.replace(/=s\d+/, '=s1200')
+          : `https://drive.google.com/thumbnail?id=${file.id}&sz=w1200`;
+
+        return {
+          id: `drv-${file.id}`,
+          number: String(idx + 1).padStart(3, '0'),
+          filename: file.name,
+          driveFileId: file.id,
+          url: highResThumb,
+          fallbackUrl: `https://lh3.googleusercontent.com/d/${file.id}=w1200`,
+          webViewLink: file.webViewLink || `https://drive.google.com/file/d/${file.id}/view`,
+          hidden: false,
+          selected: false
+        };
+      });
+    }
+
+    async function syncGoogleDriveFolder(projectId) {
+      const proj = state.projects.find(p => p.id === projectId);
+      if (!proj) return;
+
+      const apiKey = getCurrentApiKey();
+      if (!apiKey) {
+        showToast('Masukkan Google Drive API Key Anda di tab "Google Drive API Setup" agar folder terbaca otomatis.', 'warning');
+        setState({ adminTab: 'drive_config' });
+        return;
+      }
+
+      setState({ isSyncingDrive: true });
+      try {
+        const fetchedPhotos = await fetchPhotosFromGoogleDrive(proj.driveFolderId, apiKey);
+        if (fetchedPhotos.length === 0) {
+          setState({ isSyncingDrive: false });
+          showToast('Folder Google Drive terbaca, namun belum ada file foto (JPG/PNG/WEBP) di dalamnya.', 'warning');
+          return;
+        }
+
+        const existingMap = new Map(proj.photos.map(p => [p.driveFileId, p]));
+        const merged = fetchedPhotos.map((item, idx) => {
+          const prev = existingMap.get(item.driveFileId);
+          return {
+            ...item,
+            number: String(idx + 1).padStart(3, '0'),
+            hidden: prev ? prev.hidden : false,
+            selected: prev ? prev.selected : false,
+          };
+        });
+
+        const nowStr = new Date().toLocaleString('en-GB') + ' WIB';
+        const updatedProjects = state.projects.map(p =>
+          p.id === projectId
+            ? {
+                ...p,
+                photos: merged,
+                lastSyncedAt: nowStr,
+                history: [
+                  { id: `h-${Date.now()}`, timestamp: nowStr, action: `Sinkronisasi Google Drive berhasil (${merged.length} foto).` },
+                  ...(p.history || [])
+                ]
+              }
+            : p
+        );
+
+        setState({ projects: updatedProjects, isSyncingDrive: false });
+        showToast(`Berhasil membaca ${merged.length} foto dari folder Google Drive!`, 'success');
+      } catch (err) {
+        setState({ isSyncingDrive: false });
+        showToast(`Error Google Drive: ${err.message}`, 'error');
+      }
+    }
+
+    function generateAccessCode(studioPrefix = 'BGS') {
+      const cleanPrefix = (studioPrefix || 'BGS').replace(/[^A-Z0-9]/gi, '').slice(0, 3).toUpperCase() || 'BGS';
+      const randomNum = Math.floor(1000 + Math.random() * 9000);
+      return `${cleanPrefix}-${randomNum}`;
+    }
+
+    // =========================================================================
+    // 3. CORE BUSINESS ACTIONS
+    // =========================================================================
+    function togglePhotoSelection(projectId, photoId) {
+      const updated = state.projects.map(proj => {
+        if (proj.id !== projectId) return proj;
+        if (proj.status !== 'WAITING SELECTION') {
+          showToast('Pilihan foto sudah terkunci karena sudah dikirim.', 'warning');
+          return proj;
+        }
+
+        const visible = proj.photos.filter(p => !p.hidden);
+        const currentCount = visible.filter(p => p.selected).length;
+        const target = visible.find(p => p.id === photoId);
+        if (!target) return proj;
+
+        const isSelecting = !target.selected;
+        if (isSelecting && !proj.allowExtraSelections && currentCount >= proj.maxSelections) {
+          showToast(`Kuota maksimal (${proj.maxSelections} foto) sudah penuh! Hapus salah satu pilihan terlebih dahulu.`, 'error');
+          return proj;
+        }
+
+        if (isSelecting && proj.allowExtraSelections && currentCount >= proj.maxSelections) {
+          showToast(`Foto tambahan dipilih (+Rp ${proj.extraPhotoPrice.toLocaleString('id-ID')}/foto).`, 'info');
+        }
+
+        return {
+          ...proj,
+          photos: proj.photos.map(p => p.id === photoId ? { ...p, selected: !p.selected } : p)
+        };
+      });
+
+      setState({ projects: updated });
+    }
+
+    function submitFinalSelection(projectId) {
+      const nowStr = new Date().toLocaleString('en-GB', {
+        year: 'numeric', month: 'short', day: '2-digit',
+        hour: '2-digit', minute: '2-digit'
+      }) + ' WIB';
+
+      const updated = state.projects.map(proj => {
+        if (proj.id !== projectId) return proj;
+        const count = proj.photos.filter(p => !p.hidden && p.selected).length;
+        return {
+          ...proj,
+          status: 'SUBMITTED',
+          submittedAt: nowStr,
+          history: [
+            { id: `h-${Date.now()}`, timestamp: nowStr, action: `Klien melakukan finalisasi & mengirim ${count} foto pilihan.` },
+            ...(proj.history || [])
+          ]
+        };
+      });
+
+      setState({ projects: updated, view: 'submitted' });
+      showToast('Pilihan foto berhasil dikirim dan dikunci!', 'success');
+    }
+
+    function copyTextToClipboard(text, successMsg) {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        showToast(successMsg, 'success');
+      } catch (e) {
+        showToast('Gagal menyalin otomatis. Silakan salin manual.', 'warning');
+      }
+      document.body.removeChild(textarea);
+    }
+
+    function getGalleryShareUrl(projId) {
+      const base = window.location.href.split('#')[0].split('?')[0];
+      return `${base}#gallery/${projId}`;
+    }
+
+    function getWhatsAppTemplate(proj) {
+      const link = getGalleryShareUrl(proj.id);
+      const studio = proj.studioName || 'FG BGSFOTO';
+      return `Halo! Terima kasih telah menggunakan jasa ${studio}.\nSilakan buka link berikut untuk memilih foto yang ingin diedit:\n${link}\n\nKode Akses Galeri Anda: *${proj.accessCode}*\n\nPilih foto sesuai kuota yang tersedia (${proj.maxSelections} foto) dan jangan lupa melakukan finalisasi setelah selesai.\nTerima kasih!`;
+    }
+
+    function shareProjectWhatsApp(proj) {
+      const encoded = encodeURIComponent(getWhatsAppTemplate(proj));
+      window.open(`https://wa.me/?text=${encoded}`, '_blank');
+    }
+
+    function exportProjectCSV(proj) {
+      const chosen = proj.photos.filter(p => !p.hidden && p.selected);
+      const rows = [
+        ['Nomor Foto', 'Nama File Asli', 'Google Drive File ID', 'Status'],
+        ...chosen.map(p => [p.number, p.filename, p.driveFileId, 'SELECTED'])
+      ];
+      const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${proj.id}-selected-photos.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      showToast(`Berhasil mengunduh CSV (${chosen.length} foto terpilih).`, 'success');
+    }
+
+    function exportProjectTxt(proj) {
+      const chosen = proj.photos.filter(p => !p.hidden && p.selected);
+      const content = chosen.map(p => p.filename).join('\n');
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${proj.id}-filenames.txt`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      showToast('Berhasil mengunduh daftar nama file (.TXT).', 'success');
+    }
+
+    function renderStatusBadge(status) {
+      const map = {
+        'WAITING SELECTION': 'bg-amber-500/10 text-amber-300 border-amber-500/30',
+        'SUBMITTED': 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30',
+        'IN EDITING': 'bg-sky-500/10 text-sky-300 border-sky-500/30',
+        'COMPLETED': 'bg-zinc-500/20 text-zinc-200 border-zinc-400/30',
+      };
+      const cls = map[status] || map['WAITING SELECTION'];
+      return `
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium tracking-wider uppercase border ${cls}">
+          <span class="w-1.5 h-1.5 rounded-full bg-current"></span>
+          ${escapeHtml(status)}
+        </span>
+      `;
+    }
+
+    // =========================================================================
+    // 4. VIEW TEMPLATES
+    // =========================================================================
+
+    // VIEW A: LUXURY LANDING PAGE
+    function renderLandingView() {
+      return `
+        <div class="min-h-screen flex flex-col justify-between relative overflow-hidden">
+          <div class="absolute inset-0 z-0">
+            <img
+              src="https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=2200&q=85"
+              alt="FG BGSFOTO Luxury Photography"
+              class="w-full h-full object-cover object-center opacity-35"
+            />
+            <div class="absolute inset-0 bg-gradient-to-b from-[#08080A]/90 via-[#08080A]/75 to-[#08080A]"></div>
+            <div class="absolute inset-0 bg-gradient-to-r from-[#08080A]/95 via-transparent to-[#08080A]/80"></div>
+          </div>
+
+          <header class="relative z-10 w-full max-w-7xl mx-auto px-6 sm:px-10 py-7 flex items-center justify-between border-b border-white/10">
+            <div class="flex items-center gap-3.5">
+              <div class="w-10 h-10 rounded-full border border-[#C6A87C]/50 bg-[#C6A87C]/10 flex items-center justify-center">
+                <i data-lucide="camera" class="w-5 h-5 text-[#C6A87C]"></i>
+              </div>
+              <div>
+                <span class="block text-sm sm:text-base font-semibold tracking-[0.22em] text-white uppercase">
+                  CLIENT PHOTO SELECTION
+                </span>
+                <span class="block text-[10px] tracking-[0.28em] text-[#C6A87C] uppercase mt-0.5">
+                  FG BGSFOTO STUDIO
+                </span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-3 sm:gap-5">
+              <button data-nav="access" class="hidden sm:inline-flex items-center gap-2 text-xs tracking-[0.18em] uppercase text-zinc-300 hover:text-[#C6A87C] transition">
+                Client Gallery
+              </button>
+              <button data-nav="${state.isAdminAuthenticated ? 'admin' : 'login'}" class="px-4 sm:px-5 py-2.5 rounded-full border border-white/20 hover:border-[#C6A87C] bg-white/5 hover:bg-[#C6A87C]/10 text-xs font-medium tracking-[0.16em] uppercase text-white transition">
+                ${state.isAdminAuthenticated ? 'Studio Dashboard' : 'Login Photographer'}
+              </button>
+            </div>
+          </header>
+
+          <main class="relative z-10 max-w-7xl mx-auto w-full px-6 sm:px-10 py-16 sm:py-24 flex flex-col lg:flex-row items-start lg:items-end justify-between gap-12">
+            <div class="max-w-3xl">
+              <div class="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white/5 border border-[#C6A87C]/30 mb-8">
+                <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#C6A87C]"></i>
+                <span class="text-[11px] tracking-[0.25em] uppercase text-[#C6A87C]">
+                  Select Your Moments, We Edit the Memories.
+                </span>
+              </div>
+
+              <h1 class="text-4xl sm:text-6xl lg:text-7xl font-extralight tracking-tight text-white leading-[1.08] mb-6">
+                Your Photos, <br />
+                <span class="font-normal text-[#C6A87C]">Your Selection.</span>
+              </h1>
+
+              <p class="text-base sm:text-xl text-zinc-300 font-light max-w-xl leading-relaxed mb-10">
+                Choose your favorite moments. We'll take care of the rest. Masukkan kode akses dari fotografer untuk mulai memilih foto terbaik Anda.
+              </p>
+
+              <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
+                <button data-nav="access" class="px-8 py-4 rounded-xl bg-[#C6A87C] hover:bg-[#D6BA91] text-black font-semibold text-xs sm:text-sm tracking-[0.18em] uppercase flex items-center justify-center gap-3 shadow-xl shadow-[#C6A87C]/15 transition-all">
+                  <span>ACCESS YOUR GALLERY</span>
+                  <i data-lucide="arrow-right" class="w-4 h-4"></i>
+                </button>
+
+                <button data-nav="${state.isAdminAuthenticated ? 'admin' : 'login'}" class="px-8 py-4 rounded-xl bg-[#141418]/90 hover:bg-[#1C1C22] border border-zinc-700/80 hover:border-[#C6A87C]/50 text-white font-medium text-xs sm:text-sm tracking-[0.18em] uppercase flex items-center justify-center gap-3 transition-all">
+                  <i data-lucide="lock" class="w-4 h-4 text-[#C6A87C]"></i>
+                  <span>${state.isAdminAuthenticated ? 'OPEN ADMIN DASHBOARD' : 'LOGIN PHOTOGRAPHER'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="w-full lg:w-96 bg-[#111114]/90 backdrop-blur-xl border border-white/10 rounded-2xl p-6 shadow-2xl">
+              <div class="flex items-center gap-2.5 mb-3">
+                <i data-lucide="key" class="w-4 h-4 text-[#C6A87C]"></i>
+                <span class="text-[11px] tracking-[0.2em] uppercase text-[#C6A87C] font-semibold">
+                  Private Client Gateway
+                </span>
+              </div>
+              <p class="text-xs text-zinc-400 leading-relaxed mb-4">
+                Klien tidak perlu mendaftar akun. Cukup masukkan <strong class="text-white">Kode Akses</strong> yang diberikan oleh fotografer untuk membuka galeri pribadi Anda.
+              </p>
+              <button data-nav="access" class="w-full py-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 hover:border-[#C6A87C]/40 text-xs uppercase tracking-widest text-white font-medium transition flex items-center justify-center gap-2">
+                <span>Masukkan Kode Akses Klien</span>
+                <i data-lucide="arrow-right" class="w-3.5 h-3.5 text-[#C6A87C]"></i>
+              </button>
+            </div>
+          </main>
+
+          <footer class="relative z-10 max-w-7xl mx-auto w-full px-6 sm:px-10 py-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500">
+            <div>© ${new Date().getFullYear()} <span class="text-zinc-300 font-medium">FG BGSFOTO</span> — Client Photo Selection Platform.</div>
+            <div class="tracking-widest uppercase text-[11px] text-zinc-400">"Select Your Moments, We Edit the Memories."</div>
+          </footer>
+        </div>
+      `;
+    }
+
+    // VIEW B: PHOTOGRAPHER SIGN IN & SIGN UP (MULTI-STUDIO)
+    function renderLoginView() {
+      const isSignUp = state.authMode === 'signup';
+      return `
+        <div class="min-h-screen flex items-center justify-center px-4 py-10 bg-[#08080A] relative">
+          <div class="w-full max-w-md bg-[#111115] border border-white/10 rounded-2xl p-8 sm:p-10 shadow-2xl fade-in">
+            <button data-nav="landing" class="inline-flex items-center gap-2 text-xs text-zinc-400 hover:text-white mb-6 transition">
+              <i data-lucide="chevron-left" class="w-4 h-4"></i>
+              Back to Home
+            </button>
+
+            <div class="mb-6">
+              <span class="text-[11px] tracking-[0.25em] uppercase text-[#C6A87C] block mb-2">
+                CLIENT PHOTO SELECTION • STUDIO PORTAL
+              </span>
+              <h2 class="text-2xl font-light text-white tracking-wide">
+                ${isSignUp ? 'Daftar Akun Fotografer (Sign Up)' : 'Login Fotografer (Sign In)'}
+              </h2>
+              <p class="text-xs text-zinc-400 mt-1.5">
+                ${isSignUp
+                  ? 'Buat akun studio fotografi baru untuk mengelola galeri pilihan foto klien.'
+                  : 'Sudah punya akun? Masuk menggunakan email dan password studio yang sudah Anda daftarkan.'}
+              </p>
+            </div>
+
+            <div class="grid grid-cols-2 p-1 rounded-xl bg-[#0A0A0D] border border-zinc-800 mb-6">
+              <button type="button" data-auth-mode="signin" class="py-2.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition ${!isSignUp ? 'bg-[#C6A87C] text-black' : 'text-zinc-400 hover:text-white'}">
+                Sign In
+              </button>
+              <button type="button" data-auth-mode="signup" class="py-2.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition ${isSignUp ? 'bg-[#C6A87C] text-black' : 'text-zinc-400 hover:text-white'}">
+                Sign Up
+              </button>
+            </div>
+
+            ${isSignUp ? `
+              <form id="signup-form" class="space-y-4">
+                <div>
+                  <label class="block text-xs uppercase tracking-wider text-zinc-400 mb-1.5">Nama Studio / Brand Fotografer *</label>
+                  <input type="text" id="signup-studio" required placeholder="Contoh: FG BGSFOTO" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-sm text-white outline-none transition" />
+                </div>
+
+                <div>
+                  <label class="block text-xs uppercase tracking-wider text-zinc-400 mb-1.5">Email Fotografer *</label>
+                  <input type="email" id="signup-email" required placeholder="email@studioanda.com" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-sm text-white outline-none transition" />
+                </div>
+
+                <div>
+                  <label class="block text-xs uppercase tracking-wider text-zinc-400 mb-1.5">Password *</label>
+                  <input type="password" id="signup-password" required minlength="6" placeholder="Minimal 6 karakter" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-sm text-white outline-none transition" />
+                </div>
+
+                <button type="submit" class="w-full py-3.5 rounded-xl bg-[#C6A87C] hover:bg-[#D6BA91] text-black font-semibold text-xs tracking-[0.2em] uppercase transition flex items-center justify-center gap-2 mt-2">
+                  <i data-lucide="user-plus" class="w-4 h-4"></i>
+                  <span>Buat Akun & Masuk Dashboard</span>
+                </button>
+              </form>
+            ` : `
+              <form id="login-form" class="space-y-4">
+                <div>
+                  <label class="block text-xs uppercase tracking-wider text-zinc-400 mb-1.5">Email Fotografer *</label>
+                  <input type="email" id="login-email" required autocomplete="email" placeholder="Masukkan email terdaftar Anda" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-sm text-white outline-none transition" />
+                </div>
+
+                <div>
+                  <label class="block text-xs uppercase tracking-wider text-zinc-400 mb-1.5">Password *</label>
+                  <input type="password" id="login-password" required autocomplete="current-password" placeholder="Masukkan password Anda" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-sm text-white outline-none transition" />
+                </div>
+
+                <button type="submit" class="w-full py-3.5 rounded-xl bg-[#C6A87C] hover:bg-[#D6BA91] text-black font-semibold text-xs tracking-[0.2em] uppercase transition flex items-center justify-center gap-2 mt-2">
+                  <i data-lucide="lock" class="w-4 h-4"></i>
+                  <span>Sign In ke Dashboard</span>
+                </button>
+              </form>
+            `}
+
+            <div class="mt-6 pt-5 border-t border-white/10 text-center text-xs text-zinc-400">
+              ${isSignUp
+                ? `Sudah pernah mendaftar? <button type="button" data-auth-mode="signin" class="text-[#C6A87C] hover:underline font-medium">Sign In di sini</button>`
+                : `Belum punya akun studio? <button type="button" data-auth-mode="signup" class="text-[#C6A87C] hover:underline font-medium">Daftar Akun Baru (Sign Up)</button>`}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // VIEW C: CLIENT ACCESS GATEWAY (ENTER CODE FROM PHOTOGRAPHER)
+    function renderAccessGatewayView() {
+      return `
+        <div class="min-h-screen flex items-center justify-center px-4 py-12 bg-[#08080A]">
+          <div class="w-full max-w-md bg-[#111115] border border-white/10 rounded-2xl p-8 sm:p-10 shadow-2xl fade-in">
+            <button data-nav="landing" class="inline-flex items-center gap-2 text-xs text-zinc-400 hover:text-white mb-6 transition">
+              <i data-lucide="chevron-left" class="w-4 h-4"></i>
+              Back to Home
+            </button>
+
+            <div class="w-12 h-12 rounded-full bg-[#C6A87C]/10 border border-[#C6A87C]/30 flex items-center justify-center mb-5">
+              <i data-lucide="key" class="w-5 h-5 text-[#C6A87C]"></i>
+            </div>
+
+            <span class="text-[11px] tracking-[0.25em] uppercase text-[#C6A87C] block mb-2">
+              CLIENT PHOTO SELECTION
+            </span>
+            <h2 class="text-2xl font-light text-white mb-2">Access Your Gallery</h2>
+            <p class="text-xs text-zinc-400 leading-relaxed mb-6">
+              Masukkan <strong class="text-zinc-200">Kode Akses Klien</strong> yang diberikan oleh fotografer Anda (contoh: <span class="font-mono text-[#C6A87C]">BGS-4821</span>) untuk membuka galeri foto Anda.
+            </p>
+
+            <form id="client-access-form" class="space-y-4">
+              <div>
+                <label class="block text-[11px] uppercase tracking-wider text-zinc-400 mb-2">
+                  Kode Akses Klien *
+                </label>
+                <input
+                  type="text"
+                  id="client-code-input"
+                  required
+                  autocomplete="off"
+                  placeholder="Contoh: BGS-4821"
+                  class="w-full px-4 py-3.5 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-center text-lg font-mono tracking-[0.25em] uppercase text-white outline-none transition"
+                />
+              </div>
+
+              <button type="submit" class="w-full py-3.5 rounded-xl bg-[#C6A87C] hover:bg-[#D6BA91] text-black font-semibold text-xs tracking-[0.2em] uppercase transition flex items-center justify-center gap-2">
+                <span>Buka Galeri Foto</span>
+                <i data-lucide="arrow-right" class="w-4 h-4"></i>
+              </button>
+            </form>
+
+            <div class="mt-6 pt-5 border-t border-white/10 text-[11px] text-zinc-500 text-center">
+              Belum menerima kode akses? Hubungi fotografer Anda untuk mendapatkan kode galeri pribadi.
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // VIEW D: PHOTOGRAPHER ADMIN DASHBOARD
+    function renderAdminDashboardView() {
+      const studioName = (state.currentUser && state.currentUser.studioName) || 'FG BGSFOTO';
+      const myProjects = getMyProjects();
+      const selectedProject = getActiveProject();
+      const totalProjects = myProjects.length;
+      const totalClients = new Set(myProjects.map(p => p.clientName)).size;
+      const totalPhotos = myProjects.reduce((acc, p) => acc + p.photos.filter(ph => !ph.hidden).length, 0);
+      const totalSelected = myProjects.reduce((acc, p) => acc + p.photos.filter(ph => !ph.hidden && ph.selected).length, 0);
+      const waitingProjects = myProjects.filter(p => p.status === 'WAITING SELECTION').length;
+      const completedSelections = myProjects.filter(p => p.status !== 'WAITING SELECTION').length;
+
+      const tabs = [
+        { id: 'overview', label: 'Studio Overview', icon: 'layout-grid' },
+        { id: 'create', label: 'Buat Proyek Baru', icon: 'plus' },
+        { id: 'manage', label: 'Galeri & Drive Sync', icon: 'folder-open' },
+        { id: 'selections', label: 'Pilihan Klien & Export', icon: 'check-square' },
+        { id: 'drive_config', label: 'Google Drive API Setup', icon: 'key' },
+      ];
+
+      let tabContentHtml = '';
+
+      if (state.adminTab === 'overview') {
+        const stats = [
+          { label: 'Total Projects', value: totalProjects, icon: 'folder-open' },
+          { label: 'Total Clients', value: totalClients, icon: 'users' },
+          { label: 'Total Photos', value: totalPhotos, icon: 'image' },
+          { label: 'Selected Photos', value: totalSelected, icon: 'check-circle-2', gold: true },
+          { label: 'Awaiting Choice', value: waitingProjects, icon: 'clock' },
+          { label: 'Finalized / Editing', value: completedSelections, icon: 'sparkles' },
+        ];
+
+        tabContentHtml = `
+          <div class="space-y-8 fade-in">
+            ${!getCurrentApiKey() ? `
+              <div class="p-4 sm:p-5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="flex items-start gap-3">
+                  <i data-lucide="alert-circle" class="w-5 h-5 text-amber-400 shrink-0 mt-0.5"></i>
+                  <div>
+                    <h4 class="text-sm font-medium text-amber-200">Google Drive API Key Belum Diatur</h4>
+                    <p class="text-xs text-amber-300/80 mt-0.5">Pasang Google Drive API Key Anda agar link folder Google Drive langsung terbaca otomatis saat membuat proyek.</p>
+                  </div>
+                </div>
+                <button data-admin-tab="drive_config" class="px-4 py-2 rounded-xl bg-amber-400 text-black text-xs font-semibold uppercase tracking-wider shrink-0">
+                  Atur API Key Sekarang
+                </button>
+              </div>
+            ` : ''}
+
+            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+              ${stats.map(s => `
+                <div class="p-5 rounded-2xl border ${s.gold ? 'bg-[#C6A87C]/10 border-[#C6A87C]/40' : 'bg-[#111115] border-white/10'}">
+                  <div class="flex items-center justify-between mb-3">
+                    <i data-lucide="${s.icon}" class="w-4 h-4 ${s.gold ? 'text-[#C6A87C]' : 'text-zinc-400'}"></i>
+                  </div>
+                  <div class="text-2xl sm:text-3xl font-light ${s.gold ? 'text-[#C6A87C]' : 'text-white'}">${s.value}</div>
+                  <div class="text-[11px] uppercase tracking-wider text-zinc-400 mt-1">${s.label}</div>
+                </div>
+              `).join('')}
+            </div>
+
+            ${myProjects.length === 0 ? `
+              <div class="bg-[#111115] border border-dashed border-white/15 rounded-2xl p-12 text-center">
+                <div class="w-14 h-14 rounded-full bg-[#C6A87C]/10 border border-[#C6A87C]/30 flex items-center justify-center mx-auto mb-4">
+                  <i data-lucide="folder-plus" class="w-6 h-6 text-[#C6A87C]"></i>
+                </div>
+                <h3 class="text-lg font-light text-white mb-2">Belum Ada Proyek Klien (${escapeHtml(studioName)})</h3>
+                <p class="text-xs text-zinc-400 max-w-md mx-auto mb-6 leading-relaxed">
+                  Workspace studio Anda masih bersih. Mulai buat proyek pertama dengan memasukkan nama klien, link folder Google Drive, dan kode akses khusus untuk klien.
+                </p>
+                <button data-admin-tab="create" class="px-6 py-3 rounded-xl bg-[#C6A87C] hover:bg-[#D6BA91] text-black text-xs font-semibold uppercase tracking-widest transition inline-flex items-center gap-2">
+                  <i data-lucide="plus" class="w-4 h-4"></i>
+                  <span>Buat Proyek Pertama</span>
+                </button>
+              </div>
+            ` : `
+              <div class="bg-[#111115] border border-white/10 rounded-2xl overflow-hidden">
+                <div class="px-6 py-5 border-b border-white/10">
+                  <h2 class="text-base font-medium text-white">Daftar Proyek Klien ${escapeHtml(studioName)}</h2>
+                  <p class="text-xs text-zinc-400 mt-0.5">Bagikan link & kode akses klien via WhatsApp, atau kelola galeri foto yang terhubung dengan Google Drive.</p>
+                </div>
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left border-collapse">
+                    <thead>
+                      <tr class="border-b border-white/10 text-[11px] uppercase tracking-wider text-zinc-400 bg-white/[0.02]">
+                        <th class="py-3.5 px-6">Klien & Sesi</th>
+                        <th class="py-3.5 px-4">Kode Akses Klien</th>
+                        <th class="py-3.5 px-4">Progres Pilihan</th>
+                        <th class="py-3.5 px-4">Status</th>
+                        <th class="py-3.5 px-6 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-white/5 text-sm">
+                      ${myProjects.map(proj => {
+                        const visible = proj.photos.filter(p => !p.hidden);
+                        const chosen = visible.filter(p => p.selected);
+                        const pct = Math.min(100, (chosen.length / proj.maxSelections) * 100);
+                        return `
+                          <tr class="hover:bg-white/[0.02] transition">
+                            <td class="py-4 px-6">
+                              <div class="font-medium text-white">${escapeHtml(proj.clientName)}</div>
+                              <div class="text-xs text-zinc-400">${escapeHtml(proj.eventName)}</div>
+                              <div class="text-[11px] font-mono text-zinc-500 mt-0.5">/gallery/${escapeHtml(proj.id)}</div>
+                            </td>
+                            <td class="py-4 px-4">
+                              <span class="px-3 py-1 rounded-lg bg-[#C6A87C]/15 border border-[#C6A87C]/40 font-mono text-xs font-semibold text-[#C6A87C]">
+                                ${escapeHtml(proj.accessCode)}
+                              </span>
+                            </td>
+                            <td class="py-4 px-4">
+                              <div class="flex items-center gap-2 text-xs">
+                                <span class="font-semibold text-[#C6A87C]">${chosen.length}</span>
+                                <span class="text-zinc-500">/ ${proj.maxSelections} kuota</span>
+                                <span class="text-zinc-600">(${visible.length} foto)</span>
+                              </div>
+                              <div class="w-32 h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-1.5">
+                                <div class="h-full bg-[#C6A87C]" style="width: ${pct}%"></div>
+                              </div>
+                            </td>
+                            <td class="py-4 px-4">${renderStatusBadge(proj.status)}</td>
+                            <td class="py-4 px-6">
+                              <div class="flex items-center justify-end gap-2">
+                                <button data-copy-link="${escapeHtml(proj.id)}" title="Copy Link & Kode" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-white transition">
+                                  <i data-lucide="copy" class="w-4 h-4"></i>
+                                </button>
+                                <button data-share-wa="${escapeHtml(proj.id)}" title="Share via WhatsApp" class="p-2 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 transition">
+                                  <i data-lucide="message-circle" class="w-4 h-4"></i>
+                                </button>
+                                <button data-preview-gallery="${escapeHtml(proj.id)}" title="Preview Galeri Klien" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-[#C6A87C] transition">
+                                  <i data-lucide="external-link" class="w-4 h-4"></i>
+                                </button>
+                                <button data-manage-project="${escapeHtml(proj.id)}" class="px-3 py-1.5 rounded-lg bg-[#C6A87C]/15 hover:bg-[#C6A87C]/25 border border-[#C6A87C]/30 text-[#C6A87C] text-xs font-medium transition">
+                                  Kelola
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        `;
+                      }).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            `}
+          </div>
+        `;
+      } else if (state.adminTab === 'create') {
+        const defaultCode = generateAccessCode(studioName);
+        tabContentHtml = `
+          <div class="max-w-3xl mx-auto bg-[#111115] border border-white/10 rounded-2xl p-6 sm:p-10 fade-in">
+            <div class="mb-8">
+              <span class="text-[11px] uppercase tracking-[0.25em] text-[#C6A87C]">Sesi Pemotretan Baru</span>
+              <h2 class="text-2xl font-light text-white mt-1">Buat Proyek & Hubungkan Folder Google Drive</h2>
+              <p class="text-xs text-zinc-400 mt-1">
+                Tempelkan link folder Google Drive hasil pemotretan dan tentukan <strong class="text-white">Kode Akses Klien</strong>. Sistem akan otomatis membaca seluruh foto JPG/PNG/WEBP di folder tersebut.
+              </p>
+            </div>
+
+            <form id="create-project-form" class="space-y-6">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                <div>
+                  <label class="block text-xs uppercase tracking-wider text-zinc-400 mb-2">Nama Klien *</label>
+                  <input type="text" id="new-client-name" required placeholder="Contoh: Andi & Sarah" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-sm text-white outline-none" />
+                </div>
+                <div>
+                  <label class="block text-xs uppercase tracking-wider text-zinc-400 mb-2">Nama Acara / Sesi Foto *</label>
+                  <input type="text" id="new-event-name" required placeholder="Contoh: Wedding Reception" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-sm text-white outline-none" />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs uppercase tracking-wider text-zinc-400 mb-2">Link Folder Google Drive *</label>
+                <input type="url" id="new-drive-url" required placeholder="https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-sm text-white font-mono outline-none" />
+                <p class="text-[11px] text-zinc-500 mt-1.5 flex items-center gap-1.5">
+                  <i data-lucide="info" class="w-3.5 h-3.5 text-[#C6A87C]"></i>
+                  Pastikan folder Google Drive disetel ke "Anyone with the link (Viewer)".
+                </p>
+              </div>
+
+              <div>
+                <label class="block text-xs uppercase tracking-wider text-[#C6A87C] mb-2">
+                  Atau Tempel Link Foto Google Drive Langsung (Bisa Banyak Link Sekaligus, Tanpa API Key)
+                </label>
+                <textarea id="new-manual-drive-links" rows="3" placeholder="Tempel 1 atau banyak link foto dari Google Drive di sini (pisahkan dengan Enter), contoh:&#10;https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-xs font-mono text-white outline-none"></textarea>
+                <p class="text-[11px] text-zinc-500 mt-1">
+                  Jika Anda belum memasang Google Drive API Key, tempelkan link-link file foto Drive di kolom ini agar foto langsung muncul di galeri.
+                </p>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                <div>
+                  <label class="block text-xs uppercase tracking-wider text-[#C6A87C] font-semibold mb-2">
+                    Kode Akses Klien (Dari Anda sebagai FG) *
+                  </label>
+                  <input type="text" id="new-access-code" required value="${defaultCode}" placeholder="Contoh: BGS-4821" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-[#C6A87C]/50 focus:border-[#C6A87C] text-sm font-mono uppercase tracking-widest text-white outline-none" />
+                  <p class="text-[11px] text-zinc-500 mt-1">Kode unik ini digunakan klien untuk masuk ke galeri.</p>
+                </div>
+                <div>
+                  <label class="block text-xs uppercase tracking-wider text-zinc-400 mb-2">Kuota Maksimal Pilihan Foto *</label>
+                  <input type="number" id="new-max-selections" required min="1" max="1000" value="20" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-sm text-white outline-none" />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-5">
+                <div>
+                  <label class="block text-xs uppercase tracking-wider text-zinc-400 mb-2">Tanggal Pemotretan</label>
+                  <input type="date" id="new-shoot-date" value="${new Date().toISOString().slice(0, 10)}" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-sm text-white outline-none" />
+                </div>
+                <div>
+                  <label class="block text-xs uppercase tracking-wider text-zinc-400 mb-2">Deadline Pemilihan</label>
+                  <input type="date" id="new-deadline" value="${new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)}" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-sm text-white outline-none" />
+                </div>
+                <div>
+                  <label class="block text-xs uppercase tracking-wider text-zinc-400 mb-2">Harga Foto Tambahan (Rp)</label>
+                  <input type="number" id="new-extra-price" value="50000" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-sm text-white outline-none" />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs uppercase tracking-wider text-zinc-400 mb-2">Catatan / Deskripsi Proyek</label>
+                <textarea id="new-description" rows="2" placeholder="Catatan singkat untuk klien (opsional)..." class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-sm text-white outline-none"></textarea>
+              </div>
+
+              <div class="flex items-center justify-end gap-3 pt-4 border-t border-white/10">
+                <button type="button" data-admin-tab="overview" class="px-5 py-3 rounded-xl border border-zinc-700 text-zinc-300 text-xs uppercase tracking-wider">Batal</button>
+                <button type="submit" ${state.isSyncingDrive ? 'disabled' : ''} class="px-7 py-3 rounded-xl bg-[#C6A87C] hover:bg-[#D6BA91] text-black font-semibold text-xs uppercase tracking-[0.18em] transition flex items-center gap-2">
+                  <i data-lucide="${state.isSyncingDrive ? 'refresh-cw' : 'folder-check'}" class="w-4 h-4 ${state.isSyncingDrive ? 'animate-spin' : ''}"></i>
+                  <span>${state.isSyncingDrive ? 'Membaca Folder Drive...' : 'Simpan & Sinkronkan Drive'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        `;
+      } else if (state.adminTab === 'manage') {
+        if (!selectedProject) {
+          tabContentHtml = `
+            <div class="bg-[#111115] border border-white/10 rounded-2xl p-12 text-center">
+              <p class="text-sm text-zinc-400 mb-4">Belum ada proyek yang tersedia. Silakan buat proyek baru terlebih dahulu.</p>
+              <button data-admin-tab="create" class="px-6 py-3 rounded-xl bg-[#C6A87C] text-black text-xs font-semibold uppercase tracking-wider">Buat Proyek Baru</button>
+            </div>
+          `;
+        } else {
+          tabContentHtml = `
+            <div class="space-y-6 fade-in">
+              <div class="bg-[#111115] border border-white/10 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div class="flex flex-wrap items-center gap-3">
+                  <span class="text-xs uppercase tracking-wider text-zinc-400">Proyek:</span>
+                  <select id="admin-project-selector" class="px-4 py-2 rounded-xl bg-[#0A0A0D] border border-zinc-700 text-sm text-white outline-none focus:border-[#C6A87C]">
+                    ${myProjects.map(p => `<option value="${escapeHtml(p.id)}" ${p.id === selectedProject.id ? 'selected' : ''}>${escapeHtml(p.clientName)} — ${escapeHtml(p.eventName)}</option>`).join('')}
+                  </select>
+                  ${renderStatusBadge(selectedProject.status)}
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2.5">
+                  <button id="btn-sync-drive" ${state.isSyncingDrive ? 'disabled' : ''} class="px-4 py-2.5 rounded-xl bg-[#C6A87C]/15 hover:bg-[#C6A87C]/25 border border-[#C6A87C]/40 text-[#C6A87C] text-xs font-medium flex items-center gap-2 transition">
+                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5 ${state.isSyncingDrive ? 'animate-spin' : ''}"></i>
+                    <span>${state.isSyncingDrive ? 'Syncing...' : 'Sinkronkan Google Drive'}</span>
+                  </button>
+                  <button data-copy-link="${escapeHtml(selectedProject.id)}" class="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-white flex items-center gap-2 transition">
+                    <i data-lucide="copy" class="w-3.5 h-3.5 text-[#C6A87C]"></i>
+                    <span>Copy Link</span>
+                  </button>
+                  <button data-share-wa="${escapeHtml(selectedProject.id)}" class="px-4 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-medium flex items-center gap-2 transition">
+                    <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
+                    <span>Share WhatsApp</span>
+                  </button>
+                  <button data-preview-gallery="${escapeHtml(selectedProject.id)}" class="px-4 py-2.5 rounded-xl bg-white text-black font-semibold text-xs flex items-center gap-2 hover:bg-zinc-200 transition">
+                    <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+                    <span>Buka Galeri Klien</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div class="lg:col-span-2 bg-[#111115] border border-white/10 rounded-2xl p-6">
+                  <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-sm font-medium uppercase tracking-wider text-white flex items-center gap-2">
+                      <i data-lucide="sliders" class="w-4 h-4 text-[#C6A87C]"></i>
+                      Pengaturan Kuota, Kode Akses & Folder Drive
+                    </h3>
+                    <span class="text-[11px] text-zinc-500">Sync terakhir: ${escapeHtml(selectedProject.lastSyncedAt)}</span>
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+                    <div>
+                      <label class="block text-[11px] uppercase tracking-wider text-[#C6A87C] mb-1.5">Kode Akses Klien</label>
+                      <input type="text" id="setting-access-code" value="${escapeHtml(selectedProject.accessCode)}" class="w-full px-3.5 py-2.5 rounded-xl bg-[#0A0A0D] border border-[#C6A87C]/40 text-sm font-mono uppercase text-white" />
+                    </div>
+                    <div>
+                      <label class="block text-[11px] uppercase tracking-wider text-zinc-400 mb-1.5">Kuota Maksimal Foto</label>
+                      <input type="number" id="setting-max-quota" min="1" value="${selectedProject.maxSelections}" class="w-full px-3.5 py-2.5 rounded-xl bg-[#0A0A0D] border border-zinc-800 text-sm text-white" />
+                    </div>
+                    <div>
+                      <label class="block text-[11px] uppercase tracking-wider text-zinc-400 mb-1.5">Deadline Pemilihan</label>
+                      <input type="date" id="setting-deadline" value="${escapeHtml(selectedProject.deadline)}" class="w-full px-3.5 py-2.5 rounded-xl bg-[#0A0A0D] border border-zinc-800 text-sm text-white" />
+                    </div>
+                  </div>
+
+                  <div class="mb-5">
+                    <label class="block text-[11px] uppercase tracking-wider text-zinc-400 mb-1.5">Link Folder Google Drive</label>
+                    <input type="url" id="setting-drive-url" value="${escapeHtml(selectedProject.driveFolderUrl)}" class="w-full px-3.5 py-2.5 rounded-xl bg-[#0A0A0D] border border-zinc-800 text-xs font-mono text-white" />
+                  </div>
+
+                  <div class="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-white/10 text-xs">
+                    <div class="flex flex-wrap items-center gap-6">
+                      <label class="flex items-center gap-2.5 cursor-pointer">
+                        <input type="checkbox" id="setting-gallery-active" ${selectedProject.isGalleryActive ? 'checked' : ''} class="accent-[#C6A87C] w-4 h-4" />
+                        <span class="text-zinc-200">Galeri Aktif</span>
+                      </label>
+                      <label class="flex items-center gap-2.5 cursor-pointer">
+                        <input type="checkbox" id="setting-allow-extra" ${selectedProject.allowExtraSelections ? 'checked' : ''} class="accent-[#C6A87C] w-4 h-4" />
+                        <span class="text-zinc-200">Izinkan Foto Tambahan</span>
+                      </label>
+                    </div>
+                    <button id="btn-save-project-settings" class="px-5 py-2 rounded-xl bg-[#C6A87C] text-black font-semibold text-xs uppercase tracking-wider">
+                      Simpan Perubahan
+                    </button>
+                  </div>
+                </div>
+
+                <div class="bg-[#111115] border border-white/10 rounded-2xl p-6 flex flex-col justify-between">
+                  <div>
+                    <h3 class="text-xs font-medium uppercase tracking-wider text-[#C6A87C] mb-2">Template Undangan WhatsApp</h3>
+                    <pre class="text-[11px] text-zinc-300 whitespace-pre-wrap font-sans bg-[#0A0A0D] p-3.5 rounded-xl border border-zinc-800 leading-relaxed">${escapeHtml(getWhatsAppTemplate(selectedProject))}</pre>
+                  </div>
+                  <button data-share-wa="${escapeHtml(selectedProject.id)}" class="mt-4 w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold uppercase tracking-wider flex items-center justify-center gap-2 transition">
+                    <i data-lucide="message-circle" class="w-4 h-4"></i>
+                    <span>Kirim via WhatsApp</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="bg-[#111115] border border-white/10 rounded-2xl p-6">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                  <div>
+                    <h3 class="text-base font-medium text-white">Daftar Foto dari Google Drive (${selectedProject.photos.length} file)</h3>
+                    <p class="text-xs text-zinc-400">Urut otomatis berdasarkan nama file. Anda dapat menyembunyikan atau menghapus foto tertentu.</p>
+                  </div>
+                  <span class="text-xs font-mono text-zinc-500">Folder ID: ${escapeHtml(selectedProject.driveFolderId)}</span>
+                </div>
+
+                ${selectedProject.photos.length === 0 ? `
+                  <div class="py-12 px-6 text-center border border-dashed border-white/15 rounded-2xl bg-[#0A0A0D]/60">
+                    <i data-lucide="folder-search" class="w-10 h-10 text-[#C6A87C] mx-auto mb-3"></i>
+                    <p class="text-sm font-medium text-white mb-1">Belum Ada Foto di Galeri Proyek Ini</p>
+                    <p class="text-xs text-zinc-400 max-w-lg mx-auto mb-6">
+                      Anda dapat langsung menempelkan <strong class="text-white">link file foto Google Drive</strong> di bawah ini (tanpa API Key), atau klik sinkronisasi folder otomatis.
+                    </p>
+
+                    <div class="max-w-xl mx-auto text-left space-y-3 mb-6">
+                      <label class="block text-[11px] uppercase tracking-wider text-[#C6A87C] font-semibold">
+                        Tempel Link Foto Google Drive (Satu atau Banyak Link, Pisahkan dengan Enter)
+                      </label>
+                      <textarea id="inline-drive-links-input" rows="4" placeholder="https://drive.google.com/file/d/1xxxx/view?usp=sharing&#10;https://drive.google.com/file/d/1yyyy/view?usp=sharing" class="w-full px-4 py-3 rounded-xl bg-[#111115] border border-zinc-700 focus:border-[#C6A87C] text-xs font-mono text-white outline-none"></textarea>
+                      <div class="flex flex-wrap items-center gap-3">
+                        <button type="button" id="btn-import-inline-links" class="px-5 py-2.5 rounded-xl bg-[#C6A87C] hover:bg-[#D6BA91] text-black text-xs font-semibold uppercase tracking-wider">
+                          Tambahkan Foto dari Link
+                        </button>
+                        <button type="button" id="btn-sync-drive-empty" class="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-medium uppercase tracking-wider">
+                          Sync Folder Otomatis (API Key)
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ` : `
+                  <div class="mb-6 p-4 rounded-xl bg-[#0A0A0D] border border-white/10">
+                    <label class="block text-[11px] uppercase tracking-wider text-[#C6A87C] mb-2">
+                      Tambah Foto Lagi via Link Google Drive (Tempel 1 atau Banyak Link File Drive)
+                    </label>
+                    <div class="flex flex-col sm:flex-row gap-3">
+                      <textarea id="inline-drive-links-input" rows="2" placeholder="https://drive.google.com/file/d/1xxxx/view?usp=sharing" class="flex-1 px-3.5 py-2 rounded-xl bg-[#111115] border border-zinc-800 focus:border-[#C6A87C] text-xs font-mono text-white outline-none"></textarea>
+                      <button type="button" id="btn-import-inline-links" class="px-5 py-2.5 rounded-xl bg-[#C6A87C] hover:bg-[#D6BA91] text-black text-xs font-semibold uppercase tracking-wider shrink-0">
+                        + Tambah Foto
+                      </button>
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                    ${selectedProject.photos.map(photo => `
+                      <div class="rounded-xl overflow-hidden border bg-[#0A0A0D] transition ${photo.hidden ? 'border-red-500/30 opacity-45' : photo.selected ? 'border-[#C6A87C]' : 'border-white/10'}">
+                        <div class="aspect-[3/4] relative bg-zinc-900">
+                          <img src="${escapeHtml(photo.url)}" onerror="this.onerror=null;this.src='${escapeHtml(photo.fallbackUrl || photo.url)}';" alt="${escapeHtml(photo.filename)}" class="w-full h-full object-cover" />
+                          <div class="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white">#${escapeHtml(photo.number)}</div>
+                          ${photo.selected && !photo.hidden ? `
+                            <div class="absolute top-2 right-2 w-6 h-6 rounded-full bg-[#C6A87C] text-black flex items-center justify-center shadow">
+                              <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                            </div>
+                          ` : ''}
+                        </div>
+                        <div class="p-2.5">
+                          <p class="text-[11px] font-mono text-zinc-300 truncate">${escapeHtml(photo.filename)}</p>
+                          <div class="flex items-center justify-between mt-2 pt-2 border-t border-white/5">
+                            <button data-hide-photo="${escapeHtml(photo.id)}" class="text-[11px] text-zinc-400 hover:text-white flex items-center gap-1">
+                              <i data-lucide="${photo.hidden ? 'eye' : 'eye-off'}" class="w-3.5 h-3.5"></i>
+                              <span>${photo.hidden ? 'Tampilkan' : 'Sembunyikan'}</span>
+                            </button>
+                            <button data-delete-photo="${escapeHtml(photo.id)}" class="text-[11px] text-zinc-500 hover:text-red-400 flex items-center gap-1">
+                              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                `}
+              </div>
+            </div>
+          `;
+        }
+      } else if (state.adminTab === 'selections') {
+        if (!selectedProject) {
+          tabContentHtml = `
+            <div class="bg-[#111115] border border-white/10 rounded-2xl p-12 text-center">
+              <p class="text-sm text-zinc-400">Belum ada proyek untuk dilihat hasil pilihannya.</p>
+            </div>
+          `;
+        } else {
+          const chosenPhotos = selectedProject.photos.filter(p => !p.hidden && p.selected);
+          tabContentHtml = `
+            <div class="space-y-6 fade-in">
+              <div class="bg-[#111115] border border-white/10 rounded-2xl p-6">
+                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-white/10">
+                  <div>
+                    <div class="flex flex-wrap items-center gap-3 mb-2">
+                      <select id="admin-project-selector" class="px-4 py-2 rounded-xl bg-[#0A0A0D] border border-zinc-700 text-sm text-white outline-none focus:border-[#C6A87C]">
+                        ${myProjects.map(p => `<option value="${escapeHtml(p.id)}" ${p.id === selectedProject.id ? 'selected' : ''}>${escapeHtml(p.clientName)} — ${escapeHtml(p.eventName)}</option>`).join('')}
+                      </select>
+                      ${renderStatusBadge(selectedProject.status)}
+                    </div>
+                    <p class="text-xs text-zinc-400">
+                      ${selectedProject.submittedAt
+                        ? `Dikirim klien pada: ${escapeHtml(selectedProject.submittedAt)}`
+                        : 'Klien belum melakukan finalisasi (progres tersimpan otomatis).'}
+                    </p>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-2.5">
+                    <select id="admin-status-selector" class="px-3.5 py-2.5 rounded-xl bg-[#0A0A0D] border border-[#C6A87C]/40 text-xs font-medium text-[#C6A87C] outline-none">
+                      ${['WAITING SELECTION', 'SUBMITTED', 'IN EDITING', 'COMPLETED'].map(st => `
+                        <option value="${st}" ${selectedProject.status === st ? 'selected' : ''}>${st}</option>
+                      `).join('')}
+                    </select>
+
+                    ${selectedProject.status !== 'WAITING SELECTION' ? `
+                      <button id="btn-reopen-selection" class="px-4 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-medium flex items-center gap-1.5 transition">
+                        <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+                        <span>Buka Kembali (Revisi)</span>
+                      </button>
+                    ` : ''}
+
+                    <button id="btn-export-csv" class="px-4 py-2.5 rounded-xl bg-[#C6A87C] hover:bg-[#D6BA91] text-black text-xs font-semibold flex items-center gap-1.5 transition">
+                      <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                      <span>Download CSV</span>
+                    </button>
+
+                    <button id="btn-export-txt" class="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-medium flex items-center gap-1.5 transition">
+                      <i data-lucide="file-text" class="w-3.5 h-3.5 text-[#C6A87C]"></i>
+                      <span>Download Nama File (.TXT)</span>
+                    </button>
+                  </div>
+                </div>
+
+                ${chosenPhotos.length === 0 ? `
+                  <div class="py-16 text-center">
+                    <i data-lucide="image" class="w-10 h-10 text-zinc-600 mx-auto mb-3"></i>
+                    <p class="text-sm text-zinc-300">Belum ada foto yang dipilih oleh ${escapeHtml(selectedProject.clientName)}.</p>
+                  </div>
+                ` : `
+                  <div class="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    ${chosenPhotos.map(photo => `
+                      <div class="flex items-center gap-3.5 p-3 rounded-xl bg-[#0A0A0D] border border-white/10">
+                        <img src="${escapeHtml(photo.url)}" onerror="this.onerror=null;this.src='${escapeHtml(photo.fallbackUrl || photo.url)}';" alt="${escapeHtml(photo.filename)}" class="w-16 h-20 rounded-lg object-cover shrink-0 border border-[#C6A87C]/40" />
+                        <div class="min-w-0 flex-1">
+                          <span class="inline-block px-2 py-0.5 rounded bg-[#C6A87C]/15 text-[#C6A87C] text-[10px] font-mono mb-1">Foto #${escapeHtml(photo.number)}</span>
+                          <p class="text-xs font-mono text-white truncate">${escapeHtml(photo.filename)}</p>
+                          <a href="${escapeHtml(photo.webViewLink || selectedProject.driveFolderUrl)}" target="_blank" rel="noreferrer" class="mt-2 inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-[#C6A87C] transition">
+                            <span>Buka di Google Drive</span>
+                            <i data-lucide="external-link" class="w-3 h-3"></i>
+                          </a>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                `}
+              </div>
+            </div>
+          `;
+        }
+      } else if (state.adminTab === 'drive_config') {
+        tabContentHtml = `
+          <div class="max-w-3xl mx-auto space-y-6 fade-in">
+            <div class="bg-[#111115] border border-white/10 rounded-2xl p-6 sm:p-8">
+              <div class="flex items-center gap-3 mb-4">
+                <div class="w-10 h-10 rounded-full bg-[#C6A87C]/15 border border-[#C6A87C]/40 flex items-center justify-center">
+                  <i data-lucide="key" class="w-5 h-5 text-[#C6A87C]"></i>
+                </div>
+                <div>
+                  <h2 class="text-lg font-medium text-white">Konfigurasi Google Drive API</h2>
+                  <p class="text-xs text-zinc-400">Hubungkan Google Drive API agar link folder klien otomatis terbaca ke dalam galeri.</p>
+                </div>
+              </div>
+
+              <form id="save-drive-key-form" class="space-y-4 mt-6">
+                <div>
+                  <label class="block text-xs uppercase tracking-wider text-zinc-400 mb-2">Google Cloud API Key (Drive API v3)</label>
+                  <input type="text" id="input-drive-api-key" value="${escapeHtml(getCurrentApiKey())}" placeholder="AIzaSy..." class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-sm font-mono text-white outline-none" />
+                </div>
+                <button type="submit" class="px-6 py-3 rounded-xl bg-[#C6A87C] hover:bg-[#D6BA91] text-black text-xs font-semibold uppercase tracking-wider transition">
+                  Simpan Google Drive API Key
+                </button>
+              </form>
+
+              <div class="mt-8 pt-6 border-t border-white/10 space-y-3 text-xs text-zinc-400 leading-relaxed">
+                <h3 class="text-white font-medium uppercase tracking-wider text-[11px]">Cara Mendapatkan Google Drive API Key (Gratis, 2 Menit):</h3>
+                <ol class="list-decimal list-inside space-y-2">
+                  <li>Buka <strong>console.cloud.google.com</strong> dan buat project baru.</li>
+                  <li>Buka menu <strong>APIs & Services → Library</strong>, cari <strong>Google Drive API</strong>, lalu klik <strong>Enable</strong>.</li>
+                  <li>Buka menu <strong>Credentials → Create Credentials → API Key</strong>, lalu salin API Key (berawalan <code class="text-[#C6A87C]">AIzaSy...</code>) ke kolom di atas.</li>
+                  <li>Pada Google Drive Anda, klik kanan folder pemotretan → <strong>Share → General access → Anyone with the link (Viewer)</strong>.</li>
+                </ol>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="min-h-screen bg-[#08080A] text-[#F5F5F7] flex flex-col">
+          <header class="sticky top-0 z-30 bg-[#0C0C0F]/95 backdrop-blur-xl border-b border-white/10">
+            <div class="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
+              <div class="flex items-center gap-3.5">
+                <div class="w-9 h-9 rounded-full bg-[#C6A87C]/15 border border-[#C6A87C]/40 flex items-center justify-center">
+                  <i data-lucide="camera" class="w-4 h-4 text-[#C6A87C]"></i>
+                </div>
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-semibold tracking-[0.2em] uppercase text-white">${escapeHtml(studioName)}</span>
+                    <span class="text-[10px] px-2 py-0.5 rounded bg-[#C6A87C]/15 text-[#C6A87C] border border-[#C6A87C]/30 uppercase tracking-widest">Studio Admin</span>
+                  </div>
+                  <p class="text-[11px] text-zinc-500">CLIENT PHOTO SELECTION • ${escapeHtml((state.currentUser && state.currentUser.email) || 'Proofing Control Center')}</p>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2 sm:gap-3">
+                <button data-admin-tab="create" class="px-4 py-2 rounded-lg bg-[#C6A87C] hover:bg-[#D6BA91] text-black font-semibold text-xs tracking-wider uppercase flex items-center gap-1.5 transition">
+                  <i data-lucide="plus" class="w-4 h-4"></i>
+                  <span>New Project</span>
+                </button>
+                <button id="admin-logout-btn" class="px-3.5 py-2 rounded-lg border border-zinc-800 hover:border-zinc-600 text-zinc-400 hover:text-white text-xs flex items-center gap-1.5 transition">
+                  <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+                  <span class="hidden sm:inline">Sign Out</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="max-w-7xl mx-auto px-4 sm:px-8 flex items-center gap-1 sm:gap-2 overflow-x-auto border-t border-white/5">
+              ${tabs.map(t => `
+                <button data-admin-tab="${t.id}" class="flex items-center gap-2 px-4 py-3.5 text-xs font-medium tracking-wider uppercase border-b-2 whitespace-nowrap transition ${state.adminTab === t.id ? 'border-[#C6A87C] text-[#C6A87C]' : 'border-transparent text-zinc-400 hover:text-zinc-200'}">
+                  <i data-lucide="${t.icon}" class="w-3.5 h-3.5"></i>
+                  <span>${t.label}</span>
+                </button>
+              `).join('')}
+            </div>
+          </header>
+
+          <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-8">
+            ${tabContentHtml}
+          </main>
+        </div>
+      `;
+    }
+
+    // VIEW E: CLIENT PHOTO GALLERY
+    function renderClientGalleryView() {
+      const proj = getActiveProject();
+      if (!proj) {
+        return `
+          <div class="min-h-screen flex items-center justify-center px-4 bg-[#08080A] text-center">
+            <div class="max-w-md bg-[#111115] border border-white/10 rounded-2xl p-8">
+              <h2 class="text-xl font-light text-white mb-2">Galeri Tidak Ditemukan</h2>
+              <p class="text-xs text-zinc-400 mb-6">Silakan masukkan kode akses klien yang valid.</p>
+              <button data-nav="access" class="px-6 py-2.5 rounded-xl bg-[#C6A87C] text-black text-xs font-semibold uppercase tracking-wider">Kembali</button>
+            </div>
+          </div>
+        `;
+      }
+
+      const studio = proj.studioName || 'FG BGSFOTO';
+      const isUnlocked = Boolean(state.unlockedProjects[proj.id]) || state.isAdminAuthenticated;
+
+      if (!proj.isGalleryActive && !state.isAdminAuthenticated) {
+        return `
+          <div class="min-h-screen flex items-center justify-center px-4 bg-[#08080A] text-center">
+            <div class="max-w-md bg-[#111115] border border-white/10 rounded-2xl p-8">
+              <i data-lucide="lock" class="w-10 h-10 text-[#C6A87C] mx-auto mb-4"></i>
+              <h2 class="text-xl font-light text-white mb-2">Galeri Dinonaktifkan</h2>
+              <p class="text-xs text-zinc-400 mb-6">Link galeri ini sedang tidak aktif. Hubungi ${escapeHtml(studio)} untuk informasi lebih lanjut.</p>
+              <button data-nav="landing" class="px-6 py-2.5 rounded-xl bg-[#C6A87C] text-black text-xs font-semibold uppercase tracking-wider">Kembali ke Beranda</button>
+            </div>
+          </div>
+        `;
+      }
+
+      if (!isUnlocked) {
+        return `
+          <div class="min-h-screen flex items-center justify-center px-4 bg-[#08080A]">
+            <div class="w-full max-w-sm bg-[#111115] border border-[#C6A87C]/30 rounded-2xl p-8 text-center shadow-2xl">
+              <i data-lucide="key" class="w-9 h-9 text-[#C6A87C] mx-auto mb-4"></i>
+              <span class="text-[10px] tracking-[0.25em] uppercase text-[#C6A87C]">${escapeHtml(studio)} PRIVATE VAULT</span>
+              <h2 class="text-xl font-light text-white mt-1 mb-2">${escapeHtml(proj.clientName)}</h2>
+              <p class="text-xs text-zinc-400 mb-6">Masukkan Kode Akses Klien dari ${escapeHtml(studio)} untuk membuka galeri.</p>
+              <form id="gallery-pin-form" class="space-y-4">
+                <input type="text" id="gallery-pin-input" required placeholder="KODE AKSES" class="w-full px-4 py-3 rounded-xl bg-[#0A0A0D] border border-zinc-800 focus:border-[#C6A87C] text-center text-lg font-mono uppercase tracking-[0.25em] text-white outline-none" />
+                <button type="submit" class="w-full py-3 rounded-xl bg-[#C6A87C] text-black font-semibold text-xs uppercase tracking-widest">Buka Galeri</button>
+              </form>
+            </div>
+          </div>
+        `;
+      }
+
+      const visiblePhotos = proj.photos.filter(p => !p.hidden);
+      const selectedPhotos = visiblePhotos.filter(p => p.selected);
+      const filteredPhotos = visiblePhotos.filter(photo => {
+        const q = state.searchQuery.trim().toLowerCase();
+        const matchSearch = !q || photo.number.includes(q) || photo.filename.toLowerCase().includes(q);
+        if (!matchSearch) return false;
+        if (state.filterMode === 'SELECTED') return photo.selected;
+        if (state.filterMode === 'NOT_SELECTED') return !photo.selected;
+        return true;
+      });
+
+      const remainingQuota = Math.max(0, proj.maxSelections - selectedPhotos.length);
+      const extraCount = Math.max(0, selectedPhotos.length - proj.maxSelections);
+      const isLockedSubmitted = proj.status !== 'WAITING SELECTION';
+
+      const activeLightboxPhoto = (state.lightboxIndex !== null && filteredPhotos[state.lightboxIndex])
+        ? filteredPhotos[state.lightboxIndex]
+        : null;
+
+      return `
+        <div class="min-h-screen bg-[#08080A] text-[#F5F5F7] pb-28">
+          ${state.isAdminAuthenticated ? `
+            <div class="bg-[#C6A87C] text-black px-4 py-2 text-xs font-medium flex items-center justify-between">
+              <span>Mode Preview Admin — Klien: ${escapeHtml(proj.clientName)} (Kode Akses: ${escapeHtml(proj.accessCode)})</span>
+              <button data-nav="admin" class="underline font-semibold">Kembali ke Studio Dashboard</button>
+            </div>
+          ` : ''}
+
+          <header class="border-b border-white/10 bg-[#0B0B0E]">
+            <div class="max-w-7xl mx-auto px-4 sm:px-8 py-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
+              <div>
+                <div class="flex items-center gap-3 mb-3">
+                  <button data-nav="${state.isAdminAuthenticated ? 'admin' : 'landing'}" class="text-xs text-zinc-400 hover:text-white flex items-center gap-1 transition">
+                    <i data-lucide="chevron-left" class="w-4 h-4"></i>
+                    <span>${state.isAdminAuthenticated ? 'Dashboard' : 'Home'}</span>
+                  </button>
+                  <span class="text-zinc-700">|</span>
+                  <span class="text-[11px] font-semibold tracking-[0.22em] uppercase text-[#C6A87C]">
+                    CLIENT PHOTO SELECTION • ${escapeHtml(studio)}
+                  </span>
+                </div>
+
+                <h1 class="text-2xl sm:text-4xl font-light text-white tracking-tight">${escapeHtml(proj.clientName)}</h1>
+                <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-zinc-400 mt-2">
+                  <span class="text-zinc-200 font-medium">${escapeHtml(proj.eventName)}</span>
+                  <span class="flex items-center gap-1.5"><i data-lucide="calendar" class="w-3.5 h-3.5 text-[#C6A87C]"></i> ${escapeHtml(proj.shootDate)}</span>
+                  <span class="flex items-center gap-1.5"><i data-lucide="clock" class="w-3.5 h-3.5 text-[#C6A87C]"></i> Deadline: ${escapeHtml(proj.deadline)}</span>
+                </div>
+              </div>
+
+              <div class="bg-[#131318] border border-[#C6A87C]/30 rounded-2xl p-4 sm:p-5 max-w-md">
+                <div class="flex items-center justify-between gap-4 mb-2">
+                  <span class="text-[11px] uppercase tracking-widest text-[#C6A87C] font-semibold">
+                    Kuota Pilihan: ${proj.maxSelections} Foto
+                  </span>
+                  ${renderStatusBadge(proj.status)}
+                </div>
+                <p class="text-xs text-zinc-400 leading-relaxed">
+                  Klik foto untuk memperbesar atau tekan tombol <strong class="text-white">SELECT</strong> untuk memilih foto yang akan diedit. Pilihan tersimpan otomatis.
+                </p>
+              </div>
+            </div>
+          </header>
+
+          <div class="sticky top-0 z-20 bg-[#08080A]/90 backdrop-blur-xl border-b border-white/10">
+            <div class="max-w-7xl mx-auto px-4 sm:px-8 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div class="flex items-center gap-2 overflow-x-auto">
+                ${[
+                  { id: 'ALL', label: `ALL PHOTOS (${visiblePhotos.length})` },
+                  { id: 'SELECTED', label: `SELECTED (${selectedPhotos.length})` },
+                  { id: 'NOT_SELECTED', label: `NOT SELECTED (${visiblePhotos.length - selectedPhotos.length})` },
+                ].map(pill => `
+                  <button data-filter-mode="${pill.id}" class="px-3.5 py-2 rounded-lg text-[11px] font-medium tracking-wider uppercase whitespace-nowrap transition ${state.filterMode === pill.id ? 'bg-[#C6A87C] text-black font-semibold' : 'bg-white/5 text-zinc-300 hover:bg-white/10'}">
+                    ${pill.label}
+                  </button>
+                `).join('')}
+              </div>
+
+              <div class="flex flex-wrap items-center gap-3">
+                <div class="relative flex-1 sm:w-52">
+                  <i data-lucide="search" class="w-3.5 h-3.5 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                  <input type="text" id="gallery-search-input" value="${escapeHtml(state.searchQuery)}" placeholder="Cari nomor #001..." class="w-full pl-9 pr-3 py-2 rounded-lg bg-[#121216] border border-zinc-800 focus:border-[#C6A87C] text-xs text-white outline-none" />
+                </div>
+
+                <div class="flex items-center gap-3 px-3.5 py-2 rounded-lg bg-[#121216] border border-white/10 text-xs">
+                  <span>Terpilih: <strong class="text-[#C6A87C]">${selectedPhotos.length}</strong> / ${proj.maxSelections}</span>
+                  <span class="text-zinc-600">|</span>
+                  <span class="text-zinc-400">Sisa Kuota: <strong class="text-white">${remainingQuota}</strong></span>
+                  ${extraCount > 0 ? `<span class="text-amber-300 text-[11px]">(+${extraCount} extra)</span>` : ''}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <main class="max-w-7xl mx-auto px-4 sm:px-8 pt-8">
+            ${filteredPhotos.length === 0 ? `
+              <div class="py-24 text-center border border-dashed border-white/10 rounded-2xl">
+                <p class="text-sm text-zinc-400">Tidak ada foto yang ditampilkan pada filter ini.</p>
+              </div>
+            ` : `
+              <div class="columns-1 sm:columns-2 md:columns-3 lg:columns-4 gap-5 space-y-5">
+                ${filteredPhotos.map((photo, idx) => `
+                  <div class="break-inside-avoid group relative rounded-2xl overflow-hidden bg-[#111115] transition-all duration-300 ${photo.selected ? 'ring-2 ring-[#C6A87C] shadow-xl shadow-[#C6A87C]/15' : 'border border-white/10 hover:border-white/25'}">
+                    <div data-open-lightbox="${idx}" class="relative cursor-zoom-in overflow-hidden bg-zinc-900">
+                      <img src="${escapeHtml(photo.url)}" onerror="this.onerror=null;this.src='${escapeHtml(photo.fallbackUrl || photo.url)}';" alt="Foto #${escapeHtml(photo.number)}" loading="lazy" class="w-full h-auto block object-cover group-hover:scale-[1.02] transition-transform duration-500" />
+                      <div class="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-none">
+                        <span class="px-2.5 py-1 rounded-lg bg-black/75 backdrop-blur-md border border-white/10 text-xs font-mono font-medium text-white">#${escapeHtml(photo.number)}</span>
+                        ${photo.selected ? `
+                          <span class="w-8 h-8 rounded-full bg-[#C6A87C] text-black flex items-center justify-center shadow-lg">
+                            <i data-lucide="check" class="w-4 h-4"></i>
+                          </span>
+                        ` : ''}
+                      </div>
+                    </div>
+
+                    <div class="p-3 flex items-center justify-between gap-2 bg-[#111115]">
+                      <span class="text-[11px] font-mono text-zinc-400 truncate">${escapeHtml(photo.filename)}</span>
+                      <button ${isLockedSubmitted ? 'disabled' : ''} data-toggle-select="${escapeHtml(photo.id)}" class="px-3.5 py-1.5 rounded-lg text-[11px] font-semibold tracking-wider uppercase flex items-center gap-1.5 transition shrink-0 ${photo.selected ? 'bg-[#C6A87C] text-black hover:bg-[#D6BA91]' : 'bg-white/10 text-white hover:bg-white/20'} ${isLockedSubmitted ? 'opacity-50 cursor-not-allowed' : ''}">
+                        ${photo.selected ? `<i data-lucide="check" class="w-3.5 h-3.5"></i><span>SELECTED</span>` : `<span>SELECT</span>`}
+                      </button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </main>
+
+          <div class="fixed bottom-0 inset-x-0 z-30 bg-[#0D0D11]/95 backdrop-blur-xl border-t border-[#C6A87C]/30 px-4 sm:px-8 py-4">
+            <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div class="flex items-center gap-4 text-xs sm:text-sm">
+                <div>
+                  <span class="text-zinc-400">Foto Terpilih: </span>
+                  <strong class="text-[#C6A87C] text-base">${selectedPhotos.length}</strong>
+                  <span class="text-zinc-400"> / ${proj.maxSelections} foto</span>
+                </div>
+                <span class="hidden sm:inline text-zinc-700">•</span>
+                <span class="hidden sm:inline text-xs text-zinc-400">${isLockedSubmitted ? 'Sudah Dikirim & Terkunci' : 'Tersimpan Otomatis'}</span>
+              </div>
+
+              <button data-nav="review" class="w-full sm:w-auto px-7 py-3 rounded-xl bg-[#C6A87C] hover:bg-[#D6BA91] text-black font-semibold text-xs tracking-[0.18em] uppercase flex items-center justify-center gap-2.5 shadow-lg transition">
+                <span>REVIEW SELECTED PHOTOS (${selectedPhotos.length})</span>
+                <i data-lucide="arrow-right" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+
+          ${activeLightboxPhoto ? `
+            <div class="fixed inset-0 z-50 bg-black/95 backdrop-blur-xl flex flex-col justify-between p-4 sm:p-6">
+              <div class="flex items-center justify-between text-white">
+                <div class="flex items-center gap-3">
+                  <span class="px-3 py-1 rounded-lg bg-[#C6A87C]/20 border border-[#C6A87C]/40 text-[#C6A87C] font-mono text-sm font-semibold">
+                    Foto #${escapeHtml(activeLightboxPhoto.number)}
+                  </span>
+                  <span class="text-xs font-mono text-zinc-400 hidden sm:inline">${escapeHtml(activeLightboxPhoto.filename)}</span>
+                </div>
+
+                <div class="flex items-center gap-3">
+                  <button ${isLockedSubmitted ? 'disabled' : ''} data-toggle-select="${escapeHtml(activeLightboxPhoto.id)}" class="px-5 py-2.5 rounded-xl text-xs font-semibold tracking-wider uppercase flex items-center gap-2 transition ${activeLightboxPhoto.selected ? 'bg-[#C6A87C] text-black' : 'bg-white/10 text-white hover:bg-white/20'}">
+                    <i data-lucide="check" class="w-4 h-4"></i>
+                    <span>${activeLightboxPhoto.selected ? 'SELECTED' : 'SELECT PHOTO'}</span>
+                  </button>
+                  <button id="btn-close-lightbox" class="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                  </button>
+                </div>
+              </div>
+
+              <div class="relative flex-1 flex items-center justify-center my-4 overflow-hidden">
+                <button id="btn-lightbox-prev" class="absolute left-2 sm:left-4 z-10 p-3 rounded-full bg-black/70 hover:bg-black border border-white/15 text-white transition">
+                  <i data-lucide="chevron-left" class="w-6 h-6"></i>
+                </button>
+                <img src="${escapeHtml(activeLightboxPhoto.url)}" onerror="this.onerror=null;this.src='${escapeHtml(activeLightboxPhoto.fallbackUrl || activeLightboxPhoto.url)}';" class="max-h-[75vh] max-w-full object-contain rounded-lg shadow-2xl" />
+                <button id="btn-lightbox-next" class="absolute right-2 sm:right-4 z-10 p-3 rounded-full bg-black/70 hover:bg-black border border-white/15 text-white transition">
+                  <i data-lucide="chevron-right" class="w-6 h-6"></i>
+                </button>
+              </div>
+
+              <div class="text-center text-xs text-zinc-500">Foto ${state.lightboxIndex + 1} dari ${filteredPhotos.length}</div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    // VIEW F: REVIEW SELECTED PHOTOS & FINALIZATION
+    function renderReviewView() {
+      const proj = getActiveProject();
+      if (!proj) return '';
+      const studio = proj.studioName || 'FG BGSFOTO';
+      const selectedPhotos = proj.photos.filter(p => !p.hidden && p.selected);
+      const remainingQuota = Math.max(0, proj.maxSelections - selectedPhotos.length);
+      const extraCount = Math.max(0, selectedPhotos.length - proj.maxSelections);
+      const extraCost = extraCount * (proj.extraPhotoPrice || 0);
+      const isSubmitted = proj.status !== 'WAITING SELECTION';
+
+      return `
+        <div class="min-h-screen bg-[#08080A] text-[#F5F5F7] pb-24">
+          <header class="border-b border-white/10 bg-[#0B0B0E]">
+            <div class="max-w-5xl mx-auto px-4 sm:px-8 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <button data-nav="gallery" class="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-white mb-3 transition">
+                  <i data-lucide="chevron-left" class="w-4 h-4"></i>
+                  <span>Kembali ke Galeri Foto</span>
+                </button>
+                <h1 class="text-2xl sm:text-3xl font-light text-white">Review Selected Photos</h1>
+                <p class="text-xs text-zinc-400 mt-1">${escapeHtml(proj.clientName)} — ${escapeHtml(proj.eventName)} • ${escapeHtml(studio)}</p>
+              </div>
+              ${renderStatusBadge(proj.status)}
+            </div>
+          </header>
+
+          <main class="max-w-5xl mx-auto px-4 sm:px-8 pt-8 space-y-8">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div class="p-5 rounded-2xl bg-[#111115] border border-[#C6A87C]/30">
+                <span class="text-[11px] uppercase tracking-wider text-zinc-400 block">Total Foto Terpilih</span>
+                <span class="text-2xl font-light text-[#C6A87C] mt-1 block">${selectedPhotos.length} Foto</span>
+              </div>
+              <div class="p-5 rounded-2xl bg-[#111115] border border-white/10">
+                <span class="text-[11px] uppercase tracking-wider text-zinc-400 block">Kuota Paket</span>
+                <span class="text-2xl font-light text-white mt-1 block">${proj.maxSelections} Foto</span>
+              </div>
+              <div class="p-5 rounded-2xl bg-[#111115] border border-white/10">
+                <span class="text-[11px] uppercase tracking-wider text-zinc-400 block">Sisa Kuota</span>
+                <span class="text-2xl font-light text-white mt-1 block">${remainingQuota} Foto</span>
+              </div>
+              <div class="p-5 rounded-2xl bg-[#111115] border border-white/10">
+                <span class="text-[11px] uppercase tracking-wider text-zinc-400 block">Biaya Tambahan</span>
+                <span class="text-xl font-light text-white mt-1 block">${extraCost > 0 ? `Rp ${extraCost.toLocaleString('id-ID')}` : 'Rp 0'}</span>
+              </div>
+            </div>
+
+            ${selectedPhotos.length === 0 ? `
+              <div class="p-12 rounded-2xl bg-[#111115] border border-white/10 text-center">
+                <p class="text-sm text-zinc-300 mb-4">Anda belum memilih foto sama sekali.</p>
+                <button data-nav="gallery" class="px-6 py-3 rounded-xl bg-[#C6A87C] text-black text-xs font-semibold uppercase tracking-wider">Kembali Memilih Foto</button>
+              </div>
+            ` : `
+              <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-5">
+                ${selectedPhotos.map(photo => `
+                  <div class="rounded-2xl overflow-hidden bg-[#111115] border border-[#C6A87C]/40 flex flex-col">
+                    <div class="aspect-[3/4] relative bg-zinc-900">
+                      <img src="${escapeHtml(photo.url)}" onerror="this.onerror=null;this.src='${escapeHtml(photo.fallbackUrl || photo.url)}';" class="w-full h-full object-cover" />
+                      <span class="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-black/80 text-xs font-mono text-[#C6A87C]">#${escapeHtml(photo.number)}</span>
+                    </div>
+                    <div class="p-3 flex items-center justify-between gap-2">
+                      <span class="text-[11px] font-mono text-zinc-300 truncate">${escapeHtml(photo.filename)}</span>
+                      ${!isSubmitted ? `
+                        <button data-toggle-select="${escapeHtml(photo.id)}" class="text-xs text-zinc-400 hover:text-red-400 p-1 transition" title="Hapus dari pilihan">
+                          <i data-lucide="trash-2" class="w-4 h-4"></i>
+                        </button>
+                      ` : ''}
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+
+            <div class="p-6 rounded-2xl bg-[#111115] border border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4">
+              <button data-nav="gallery" class="w-full sm:w-auto px-6 py-3.5 rounded-xl border border-zinc-700 hover:border-white text-xs uppercase tracking-wider text-zinc-200 transition">
+                Ganti Pilihan di Galeri
+              </button>
+
+              ${!isSubmitted ? `
+                <button id="btn-submit-final" class="w-full sm:w-auto px-8 py-4 rounded-xl bg-[#C6A87C] hover:bg-[#D6BA91] text-black font-semibold text-xs tracking-[0.2em] uppercase shadow-xl transition">
+                  SUBMIT FINAL SELECTION
+                </button>
+              ` : `
+                <div class="text-xs text-emerald-400 font-medium flex items-center gap-2">
+                  <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+                  <span>Terkirim pada ${escapeHtml(proj.submittedAt)}</span>
+                </div>
+              `}
+            </div>
+          </main>
+        </div>
+      `;
+    }
+
+    // VIEW G: SUBMISSION SUCCESS
+    function renderSubmittedSuccessView() {
+      const proj = getActiveProject();
+      if (!proj) return '';
+      const studio = proj.studioName || 'FG BGSFOTO';
+      const selectedCount = proj.photos.filter(p => !p.hidden && p.selected).length;
+
+      return `
+        <div class="min-h-screen bg-[#08080A] flex items-center justify-center px-4 py-12">
+          <div class="max-w-lg w-full bg-[#111115] border border-[#C6A87C]/40 rounded-3xl p-8 sm:p-12 text-center shadow-2xl fade-in">
+            <div class="w-16 h-16 rounded-full bg-[#C6A87C]/15 border border-[#C6A87C]/40 flex items-center justify-center mx-auto mb-6">
+              <i data-lucide="check-circle-2" class="w-8 h-8 text-[#C6A87C]"></i>
+            </div>
+
+            <span class="text-[11px] tracking-[0.25em] uppercase text-[#C6A87C] block mb-2">
+              ${escapeHtml(studio)} • SELECTION CONFIRMED
+            </span>
+
+            <h1 class="text-2xl sm:text-3xl font-light text-white leading-snug mb-4">
+              Your selection has been successfully submitted. Thank you for choosing ${escapeHtml(studio)}.
+            </h1>
+
+            <p class="text-xs sm:text-sm text-zinc-400 leading-relaxed mb-8">
+              Kami telah mengunci <strong class="text-white">${selectedCount} foto pilihan Anda</strong> untuk sesi <strong class="text-white">${escapeHtml(proj.eventName)}</strong> (${escapeHtml(proj.submittedAt)}). Tim editor kami akan segera memproses foto Anda.
+            </p>
+
+            <div class="flex flex-col sm:flex-row gap-3 justify-center">
+              <button data-nav="gallery" class="px-6 py-3 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs uppercase tracking-wider transition">
+                Lihat Galeri Terkunci
+              </button>
+              <button data-nav="landing" class="px-6 py-3 rounded-xl bg-[#C6A87C] hover:bg-[#D6BA91] text-black font-semibold text-xs uppercase tracking-wider transition">
+                Kembali ke Beranda
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 5. MAIN RENDER & EVENT BINDING ENGINE
+    // =========================================================================
+    function render() {
+      const app = document.getElementById('app');
+      let html = '';
+
+      if (state.view === 'landing') html = renderLandingView();
+      else if (state.view === 'login') html = renderLoginView();
+      else if (state.view === 'access') html = renderAccessGatewayView();
+      else if (state.view === 'admin') html = renderAdminDashboardView();
+      else if (state.view === 'gallery') html = renderClientGalleryView();
+      else if (state.view === 'review') html = renderReviewView();
+      else if (state.view === 'submitted') html = renderSubmittedSuccessView();
+
+      app.innerHTML = html;
+      lucide.createIcons();
+      bindEvents();
+    }
+
+    function bindEvents() {
+      // Navigation triggers
+      document.querySelectorAll('[data-nav]').forEach(el => {
+        el.onclick = () => {
+          const targetView = el.getAttribute('data-nav');
+          setState({ view: targetView, lightboxIndex: null });
+        };
+      });
+
+      // Switch Sign In / Sign Up Mode
+      document.querySelectorAll('[data-auth-mode]').forEach(btn => {
+        btn.onclick = () => {
+          const requestedMode = btn.getAttribute('data-auth-mode');
+          setState({ authMode: requestedMode });
+        };
+      });
+
+      // Photographer Sign In Form
+      const loginForm = document.getElementById('login-form');
+      if (loginForm) {
+        loginForm.onsubmit = (e) => {
+          e.preventDefault();
+          const email = document.getElementById('login-email').value.trim().toLowerCase();
+          const password = document.getElementById('login-password').value;
+          const matchedUser = state.photographers.find(
+            u => u.email.toLowerCase() === email && u.password === password
+          );
+          if (!matchedUser) {
+            showToast('Email atau password tidak cocok. Jika belum memiliki akun, silakan klik tab Sign Up.', 'error');
+            return;
+          }
+          setState({
+            currentUser: matchedUser,
+            isAdminAuthenticated: true,
+            activeProjectId: null,
+            adminTab: 'overview',
+            view: 'admin'
+          });
+          showToast(`Selamat datang kembali, ${matchedUser.studioName}!`, 'success');
+        };
+      }
+
+      // Photographer Sign Up Form
+      const signupForm = document.getElementById('signup-form');
+      if (signupForm) {
+        signupForm.onsubmit = (e) => {
+          e.preventDefault();
+          const studioName = document.getElementById('signup-studio').value.trim().toUpperCase();
+          const email = document.getElementById('signup-email').value.trim().toLowerCase();
+          const password = document.getElementById('signup-password').value;
+
+          if (state.photographers.some(u => u.email.toLowerCase() === email)) {
+            showToast('Email ini sudah terdaftar. Silakan Sign In menggunakan email tersebut.', 'warning');
+            setState({ authMode: 'signin' });
+            return;
+          }
+
+          const newUser = {
+            id: `studio-${Date.now()}`,
+            studioName,
+            email,
+            password,
+            googleDriveApiKey: ''
+          };
+
+          setState({
+            photographers: [...state.photographers, newUser],
+            currentUser: newUser,
+            isAdminAuthenticated: true,
+            activeProjectId: null,
+            adminTab: 'overview',
+            view: 'admin'
+          });
+          showToast(`Akun studio ${studioName} berhasil dibuat!`, 'success');
+        };
+      }
+
+      // Admin Logout
+      const logoutBtn = document.getElementById('admin-logout-btn');
+      if (logoutBtn) {
+        logoutBtn.onclick = () => {
+          setState({ isAdminAuthenticated: false, currentUser: null, activeProjectId: null, view: 'landing' });
+          showToast('Berhasil keluar dari Studio Admin.', 'info');
+        };
+      }
+
+      // Client Access Gateway Form (by Code from Photographer)
+      const accessForm = document.getElementById('client-access-form');
+      if (accessForm) {
+        accessForm.onsubmit = (e) => {
+          e.preventDefault();
+          const code = document.getElementById('client-code-input').value.trim().toUpperCase();
+          const matched = state.projects.find(p => (p.accessCode || '').toUpperCase() === code);
+          if (!matched) {
+            showToast('Kode akses tidak ditemukan. Pastikan kode sesuai dengan yang diberikan fotografer.', 'error');
+            return;
+          }
+          setState({
+            activeProjectId: matched.id,
+            unlockedProjects: { ...state.unlockedProjects, [matched.id]: true },
+            filterMode: 'ALL',
+            searchQuery: '',
+            view: 'gallery'
+          });
+          showToast(`Selamat datang, ${matched.clientName}!`, 'success');
+        };
+      }
+
+      // Direct Gallery PIN Form (if opened via #gallery/slug link)
+      const galleryPinForm = document.getElementById('gallery-pin-form');
+      if (galleryPinForm) {
+        galleryPinForm.onsubmit = (e) => {
+          e.preventDefault();
+          const proj = getActiveProject();
+          const code = document.getElementById('gallery-pin-input').value.trim().toUpperCase();
+          if (proj && code === (proj.accessCode || '').toUpperCase()) {
+            setState({ unlockedProjects: { ...state.unlockedProjects, [proj.id]: true } });
+            showToast('Galeri berhasil dibuka!', 'success');
+          } else {
+            showToast('Kode akses salah. Silakan cek kode dari fotografer Anda.', 'error');
+          }
+        };
+      }
+
+      // Admin Tab Switchers
+      document.querySelectorAll('[data-admin-tab]').forEach(btn => {
+        btn.onclick = () => {
+          setState({ adminTab: btn.getAttribute('data-admin-tab') });
+        };
+      });
+
+      // Create New Project Form
+      const createForm = document.getElementById('create-project-form');
+      if (createForm) {
+        createForm.onsubmit = async (e) => {
+          e.preventDefault();
+          const clientName = document.getElementById('new-client-name').value.trim();
+          const eventName = document.getElementById('new-event-name').value.trim();
+          const driveFolderUrl = document.getElementById('new-drive-url').value.trim();
+          const accessCode = document.getElementById('new-access-code').value.trim().toUpperCase();
+          const maxSelections = Math.max(1, Number(document.getElementById('new-max-selections').value) || 20);
+          const shootDate = document.getElementById('new-shoot-date').value;
+          const deadline = document.getElementById('new-deadline').value;
+          const extraPhotoPrice = Number(document.getElementById('new-extra-price').value) || 50000;
+          const description = document.getElementById('new-description').value.trim();
+          const manualLinksRaw = document.getElementById('new-manual-drive-links')
+            ? document.getElementById('new-manual-drive-links').value
+            : '';
+
+          const folderId = extractDriveFolderId(driveFolderUrl) || extractDriveFileId(driveFolderUrl);
+          if (!folderId) {
+            showToast('Link Google Drive tidak valid. Pastikan Anda menyalin link folder atau file Google Drive.', 'error');
+            return;
+          }
+
+          if (state.projects.some(p => p.accessCode.toUpperCase() === accessCode)) {
+            showToast('Kode akses ini sudah dipakai proyek lain. Gunakan kode unik.', 'warning');
+            return;
+          }
+
+          const slug = `${clientName}-${eventName}`
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/(^-|-$)/g, '') + '-' + Math.floor(100 + Math.random() * 900);
+
+          setState({ isSyncingDrive: true });
+          let fetchedPhotos = parseManualDrivePhotoLinks(manualLinksRaw, []);
+          let syncNotice = '';
+
+          try {
+            const activeKey = getCurrentApiKey();
+            if (activeKey && extractDriveFolderId(driveFolderUrl)) {
+              const apiPhotos = await fetchPhotosFromGoogleDrive(extractDriveFolderId(driveFolderUrl), activeKey);
+              if (apiPhotos.length > 0) {
+                fetchedPhotos = apiPhotos;
+              }
+            }
+            if (fetchedPhotos.length > 0) {
+              syncNotice = `Berhasil memuat ${fetchedPhotos.length} foto dari Google Drive!`;
+            } else {
+              syncNotice = 'Proyek dibuat! Tempelkan link foto Google Drive atau pasang Google Drive API Key untuk memuat foto.';
+            }
+          } catch (err) {
+            if (fetchedPhotos.length > 0) {
+              syncNotice = `Berhasil memuat ${fetchedPhotos.length} foto dari link yang ditempel!`;
+            } else {
+              syncNotice = 'Proyek dibuat! Anda bisa langsung menempelkan link foto Drive di halaman kelola galeri.';
+            }
+          }
+
+          const newProj = {
+            id: slug,
+            ownerId: state.currentUser ? state.currentUser.id : 'fg-bgsfoto-owner',
+            studioName: state.currentUser ? state.currentUser.studioName : 'FG BGSFOTO',
+            clientName,
+            eventName,
+            shootDate,
+            description,
+            driveFolderUrl,
+            driveFolderId: folderId,
+            maxSelections,
+            deadline,
+            status: 'WAITING SELECTION',
+            isGalleryActive: true,
+            allowExtraSelections: true,
+            extraPhotoPrice,
+            accessCode,
+            submittedAt: null,
+            lastSyncedAt: new Date().toLocaleString('en-GB') + ' WIB',
+            photos: fetchedPhotos,
+            history: [{
+              id: `h-${Date.now()}`,
+              timestamp: new Date().toLocaleString('en-GB'),
+              action: `Proyek dibuat (Kode Klien: ${accessCode}) — ${fetchedPhotos.length} foto dimuat dari Drive.`
+            }]
+          };
+
+          setState({
+            projects: [newProj, ...state.projects],
+            activeProjectId: newProj.id,
+            adminTab: 'manage',
+            isSyncingDrive: false
+          });
+          showToast(syncNotice, fetchedPhotos.length > 0 ? 'success' : 'warning');
+        };
+      }
+
+      // Save Google Drive API Key Form
+      const driveKeyForm = document.getElementById('save-drive-key-form');
+      if (driveKeyForm) {
+        driveKeyForm.onsubmit = (e) => {
+          e.preventDefault();
+          const keyVal = document.getElementById('input-drive-api-key').value.trim();
+          const updatedUser = state.currentUser
+            ? { ...state.currentUser, googleDriveApiKey: keyVal }
+            : null;
+          const updatedPhotographers = updatedUser
+            ? state.photographers.map(u => u.id === updatedUser.id ? updatedUser : u)
+            : state.photographers;
+
+          setState({
+            currentUser: updatedUser,
+            photographers: updatedPhotographers,
+            studioSettings: { ...state.studioSettings, googleDriveApiKey: keyVal }
+          });
+          showToast('Google Drive API Key berhasil disimpan untuk akun studio Anda!', 'success');
+        };
+      }
+
+      // Admin Project Selector
+      const projSelector = document.getElementById('admin-project-selector');
+      if (projSelector) {
+        projSelector.onchange = (e) => {
+          setState({ activeProjectId: e.target.value });
+        };
+      }
+
+      // Sync Drive Buttons
+      const syncBtn = document.getElementById('btn-sync-drive');
+      if (syncBtn) {
+        syncBtn.onclick = () => {
+          const proj = getActiveProject();
+          if (proj) syncGoogleDriveFolder(proj.id);
+        };
+      }
+      const syncEmptyBtn = document.getElementById('btn-sync-drive-empty');
+      if (syncEmptyBtn) {
+        syncEmptyBtn.onclick = () => {
+          const proj = getActiveProject();
+          if (proj) syncGoogleDriveFolder(proj.id);
+        };
+      }
+
+      // Import Direct Google Drive File Links
+      const importInlineBtn = document.getElementById('btn-import-inline-links');
+      if (importInlineBtn) {
+        importInlineBtn.onclick = () => {
+          const proj = getActiveProject();
+          const inputEl = document.getElementById('inline-drive-links-input');
+          if (!proj || !inputEl) return;
+
+          const added = parseManualDrivePhotoLinks(inputEl.value, proj.photos);
+          if (added.length === 0) {
+            showToast('Tidak ditemukan link file Google Drive baru yang valid. Pastikan format link https://drive.google.com/file/d/...', 'warning');
+            return;
+          }
+
+          const merged = [...proj.photos, ...added].map((p, idx) => ({
+            ...p,
+            number: String(idx + 1).padStart(3, '0')
+          }));
+
+          const updated = state.projects.map(p =>
+            p.id === proj.id
+              ? {
+                  ...p,
+                  photos: merged,
+                  lastSyncedAt: new Date().toLocaleString('en-GB') + ' WIB'
+                }
+              : p
+          );
+          setState({ projects: updated });
+          showToast(`Berhasil menambahkan ${added.length} foto dari Google Drive ke galeri!`, 'success');
+        };
+      }
+
+      // Hide / Delete Photo in Admin
+      document.querySelectorAll('[data-hide-photo]').forEach(btn => {
+        btn.onclick = () => {
+          const photoId = btn.getAttribute('data-hide-photo');
+          const proj = getActiveProject();
+          if (!proj) return;
+          const updated = state.projects.map(p =>
+            p.id === proj.id
+              ? {
+                  ...p,
+                  photos: p.photos.map(ph =>
+                    ph.id === photoId ? { ...ph, hidden: !ph.hidden, selected: ph.hidden ? ph.selected : false } : ph
+                  )
+                }
+              : p
+          );
+          setState({ projects: updated });
+          showToast('Visibilitas foto diperbarui.', 'info');
+        };
+      });
+
+      document.querySelectorAll('[data-delete-photo]').forEach(btn => {
+        btn.onclick = () => {
+          const photoId = btn.getAttribute('data-delete-photo');
+          const proj = getActiveProject();
+          if (!proj) return;
+          const updated = state.projects.map(p => {
+            if (p.id !== proj.id) return p;
+            const filtered = p.photos
+              .filter(ph => ph.id !== photoId)
+              .map((ph, idx) => ({ ...ph, number: String(idx + 1).padStart(3, '0') }));
+            return { ...p, photos: filtered };
+          });
+          setState({ projects: updated });
+          showToast('Foto dihapus dari galeri.', 'info');
+        };
+      });
+
+      // Copy Link, Share WhatsApp, Preview Gallery, Manage Project
+      document.querySelectorAll('[data-copy-link]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.getAttribute('data-copy-link');
+          const proj = state.projects.find(p => p.id === id);
+          if (!proj) return;
+          const url = getGalleryShareUrl(proj.id);
+          copyTextToClipboard(`${url} (Kode Akses: ${proj.accessCode})`, 'Link galeri & kode akses berhasil disalin!');
+        };
+      });
+
+      document.querySelectorAll('[data-share-wa]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.getAttribute('data-share-wa');
+          const proj = state.projects.find(p => p.id === id);
+          if (proj) shareProjectWhatsApp(proj);
+        };
+      });
+
+      document.querySelectorAll('[data-preview-gallery]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.getAttribute('data-preview-gallery');
+          setState({ activeProjectId: id, filterMode: 'ALL', searchQuery: '', view: 'gallery' });
+        };
+      });
+
+      document.querySelectorAll('[data-manage-project]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.getAttribute('data-manage-project');
+          setState({ activeProjectId: id, adminTab: 'manage' });
+        };
+      });
+
+      // Admin Status Selector, Re-open, Export CSV & TXT
+      const statusSel = document.getElementById('admin-status-selector');
+      if (statusSel) {
+        statusSel.onchange = (e) => {
+          const proj = getActiveProject();
+          if (!proj) return;
+          const updated = state.projects.map(p => p.id === proj.id ? { ...p, status: e.target.value } : p);
+          setState({ projects: updated });
+          showToast(`Status proyek diubah menjadi ${e.target.value}.`, 'success');
+        };
+      }
+
+      const reopenBtn = document.getElementById('btn-reopen-selection');
+      if (reopenBtn) {
+        reopenBtn.onclick = () => {
+          const proj = getActiveProject();
+          if (!proj) return;
+          const updated = state.projects.map(p => p.id === proj.id ? { ...p, status: 'WAITING SELECTION' } : p);
+          setState({ projects: updated });
+          showToast('Galeri dibuka kembali agar klien dapat merevisi pilihan.', 'success');
+        };
+      }
+
+      const csvBtn = document.getElementById('btn-export-csv');
+      if (csvBtn) {
+        csvBtn.onclick = () => {
+          const proj = getActiveProject();
+          if (proj) exportProjectCSV(proj);
+        };
+      }
+
+      const txtBtn = document.getElementById('btn-export-txt');
+      if (txtBtn) {
+        txtBtn.onclick = () => {
+          const proj = getActiveProject();
+          if (proj) exportProjectTxt(proj);
+        };
+      }
+
+      // Client Gallery Filters & Search
+      document.querySelectorAll('[data-filter-mode]').forEach(btn => {
+        btn.onclick = () => setState({ filterMode: btn.getAttribute('data-filter-mode'), lightboxIndex: null });
+      });
+
+      const searchInput = document.getElementById('gallery-search-input');
+      if (searchInput) {
+        searchInput.oninput = (e) => {
+          state.searchQuery = e.target.value;
+          render();
+          const newInput = document.getElementById('gallery-search-input');
+          if (newInput) {
+            newInput.focus();
+            newInput.setSelectionRange(newInput.value.length, newInput.value.length);
+          }
+        };
+      }
+
+      // Toggle Photo Selection
+      document.querySelectorAll('[data-toggle-select]').forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const proj = getActiveProject();
+          const photoId = btn.getAttribute('data-toggle-select');
+          if (proj) togglePhotoSelection(proj.id, photoId);
+        };
+      });
+
+      // Lightbox Controls
+      document.querySelectorAll('[data-open-lightbox]').forEach(el => {
+        el.onclick = () => setState({ lightboxIndex: Number(el.getAttribute('data-open-lightbox')) });
+      });
+
+      const closeLb = document.getElementById('btn-close-lightbox');
+      if (closeLb) closeLb.onclick = () => setState({ lightboxIndex: null });
+
+      const prevLb = document.getElementById('btn-lightbox-prev');
+      if (prevLb) {
+        prevLb.onclick = () => {
+          const proj = getActiveProject();
+          if (!proj) return;
+          const total = proj.photos.filter(p => !p.hidden).length;
+          setState({ lightboxIndex: (state.lightboxIndex - 1 + total) % total });
+        };
+      }
+
+      const nextLb = document.getElementById('btn-lightbox-next');
+      if (nextLb) {
+        nextLb.onclick = () => {
+          const proj = getActiveProject();
+          if (!proj) return;
+          const total = proj.photos.filter(p => !p.hidden).length;
+          setState({ lightboxIndex: (state.lightboxIndex + 1) % total });
+        };
+      }
+
+      // Submit Final Selection Button
+      const submitFinalBtn = document.getElementById('btn-submit-final');
+      if (submitFinalBtn) {
+        submitFinalBtn.onclick = () => {
+          const proj = getActiveProject();
+          if (!proj) return;
+          const selectedCount = proj.photos.filter(p => !p.hidden && p.selected).length;
+          if (selectedCount === 0) {
+            showToast('Silakan pilih minimal 1 foto sebelum mengirim.', 'warning');
+            return;
+          }
+          const studio = proj.studioName || 'FG BGSFOTO';
+          openConfirmModal({
+            title: 'Kirim Pilihan Foto Final?',
+            message: `Anda akan mengirimkan ${selectedCount} foto pilihan ke ${studio}. Setelah dikirim, pilihan akan terkunci dan tidak dapat diubah lagi.`,
+            confirmText: 'SUBMIT FINAL SELECTION',
+            onConfirm: () => submitFinalSelection(proj.id)
+          });
+        };
+      }
+    }
+
+    // Handle direct hash link (#gallery/slug) on load
+    window.addEventListener('DOMContentLoaded', () => {
+      const hash = window.location.hash;
+      if (hash && hash.startsWith('#gallery/')) {
+        const slug = hash.replace('#gallery/', '').trim();
+        const found = state.projects.find(p => p.id === slug);
+        if (found) {
+          state.activeProjectId = found.id;
+          state.view = 'gallery';
+        }
+      }
+      render();
+    });
+  </script>
+</body>
+</html>
